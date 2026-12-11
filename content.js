@@ -1,0 +1,1954 @@
+(() => {
+  if (window.__HIS_AUTOFILL__?.version === 8) return;
+
+  let lastSnapshot = [];
+  let isPicking = false;
+  let pickerMulti = false;
+  let multiPickCount = 0;
+  let overlayEl = null;
+  let tooltipEl = null;
+  let currentPickedInfo = null;
+  let rxAborted = false;
+
+  const STORAGE_KEYS = {
+    combos: 'his_autofill_combos_v1',
+    uiPrefs: 'his_autofill_ui_prefs_v1',
+    icdMap: 'his_autofill_icd_map_v1',
+    rxMap: 'his_autofill_rx_map_v1',
+    recSession: 'his_autofill_rec_session_v1'
+  };
+
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const normalize = (str) => String(str || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  const cleanLabel = (str) =>
+    String(str || '')
+      .replace(/[\r\n\t]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .replace(/[\s:*]+$/g, '')
+      .trim();
+
+  function escapeHtml(s) {
+    return String(s ?? '').replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+  }
+
+  function isVisible(el) {
+    if (!el || el.nodeType !== 1) return false;
+    const style = window.getComputedStyle(el);
+    if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') return false;
+    const rect = el.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0;
+  }
+
+  function showToast(msg, color = '#0f172a') {
+    const old = document.getElementById('__his_autofill_toast__');
+    old?.remove();
+    const toast = document.createElement('div');
+    toast.id = '__his_autofill_toast__';
+    toast.textContent = msg;
+    Object.assign(toast.style, {
+      position: 'fixed',
+      bottom: '18px',
+      right: '18px',
+      zIndex: '2147483647',
+      background: color,
+      color: '#fff',
+      fontSize: '12.5px',
+      fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+      padding: '8px 13px',
+      borderRadius: '8px',
+      boxShadow: '0 4px 14px rgba(0,0,0,0.22)',
+      pointerEvents: 'none',
+      maxWidth: '360px'
+    });
+    document.documentElement.appendChild(toast);
+    setTimeout(() => toast.remove(), 2800);
+  }
+
+  function highlight(el, color = '#10b981', badgeText = '') {
+    if (!el) return;
+    const prevOutline = el.style.outline;
+    const prevOffset = el.style.outlineOffset;
+    el.style.outline = `2px solid ${color}`;
+    el.style.outlineOffset = '1px';
+
+    let badge = null;
+    if (badgeText) {
+      const rect = el.getBoundingClientRect();
+      badge = document.createElement('div');
+      badge.textContent = badgeText;
+      Object.assign(badge.style, {
+        position: 'fixed',
+        top: `${Math.max(4, rect.top - 24)}px`,
+        left: `${Math.max(4, Math.min(rect.left, window.innerWidth - 220))}px`,
+        zIndex: '2147483647',
+        background: color,
+        color: '#fff',
+        fontSize: '11px',
+        fontFamily: 'system-ui, sans-serif',
+        padding: '2px 7px',
+        borderRadius: '4px',
+        pointerEvents: 'none',
+        boxShadow: '0 2px 6px rgba(0,0,0,0.2)'
+      });
+      document.documentElement.appendChild(badge);
+    }
+
+    setTimeout(() => {
+      el.style.outline = prevOutline;
+      el.style.outlineOffset = prevOffset;
+      badge?.remove();
+    }, 1800);
+  }
+
+  function setNativeValue(el, value, { blur = true } = {}) {
+    const proto =
+      el.tagName === 'TEXTAREA'
+        ? HTMLTextAreaElement.prototype
+        : el.tagName === 'SELECT'
+        ? HTMLSelectElement.prototype
+        : HTMLInputElement.prototype;
+
+    const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+    if (setter) setter.call(el, value);
+    else el.value = value;
+
+    el.dispatchEvent(new Event('focus', { bubbles: true }));
+    el.dispatchEvent(new InputEvent('input', { bubbles: true, data: String(value), inputType: 'insertText' }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+    if (blur) el.dispatchEvent(new Event('blur', { bubbles: true }));
+  }
+
+  // =========================================================================
+  // 1. TRÍCH XUẤT NHÃN, SELECT2 & SINH CSS SELECTOR
+  // =========================================================================
+
+  function getSelect2Container(el) {
+    if (!el) return null;
+    if (el.classList.contains('select2-container')) return el;
+    if (el.id) {
+      const v3 = document.getElementById(`s2id_${el.id}`);
+      if (v3) return v3;
+    }
+    if (el.nextElementSibling?.classList.contains('select2-container')) return el.nextElementSibling;
+    if (el.previousElementSibling?.classList.contains('select2-container')) return el.previousElementSibling;
+    return el.parentElement?.querySelector('.select2-container') || null;
+  }
+
+  function getSelect2Origin(container) {
+    if (!container) return null;
+    if (container.id?.startsWith('s2id_')) {
+      const v3 = document.getElementById(container.id.slice(5));
+      if (v3) return v3;
+    }
+    if (container.previousElementSibling?.tagName === 'SELECT') return container.previousElementSibling;
+    return container.parentElement?.querySelector('select.select2-hidden-accessible, select') || null;
+  }
+
+  function isMultiSelect2(el, container) {
+    return Boolean(el?.multiple || container?.querySelector('.select2-selection--multiple, .select2-choices'));
+  }
+
+  function getSelect2Items(container) {
+    if (!container) return [];
+    const choices = container.querySelectorAll('.select2-selection__choice, .select2-search-choice');
+    if (choices.length > 0) {
+      return Array.from(choices)
+        .map((c) => {
+          const clone = c.cloneNode(true);
+          clone.querySelectorAll('.select2-selection__choice__remove, .select2-search-choice-close').forEach((n) => n.remove());
+          return clone.textContent.trim();
+        })
+        .filter(Boolean);
+    }
+
+    const rendered =
+      container.querySelector('.select2-selection__rendered') ||
+      container.querySelector('.select2-chosen');
+    if (!rendered || rendered.querySelector('.select2-selection__placeholder')) return [];
+    const clone = rendered.cloneNode(true);
+    clone.querySelectorAll('.select2-selection__clear, .select2-selection__placeholder').forEach((n) => n.remove());
+    const txt = clone.textContent.trim();
+    return txt ? [txt] : [];
+  }
+
+  function getSelect2Text(container) {
+    return getSelect2Items(container).join('; ');
+  }
+
+  function getRichTextBody(el) {
+    if (!el) return null;
+    if (el.tagName === 'IFRAME') {
+      try {
+        const doc = el.contentDocument;
+        if (doc?.body && (doc.body.isContentEditable || doc.designMode === 'on')) return doc.body;
+      } catch {}
+      return null;
+    }
+    return el.isContentEditable ? el : null;
+  }
+
+  function getRadioOptionLabel(radioEl) {
+    if (radioEl.id) {
+      const lbl = document.querySelector(`label[for="${CSS.escape(radioEl.id)}"]`);
+      if (lbl?.textContent?.trim()) return cleanLabel(lbl.textContent);
+    }
+    const parentLabel = radioEl.closest('label');
+    if (parentLabel) {
+      const clone = parentLabel.cloneNode(true);
+      clone.querySelectorAll('input').forEach((n) => n.remove());
+      if (clone.textContent.trim()) return cleanLabel(clone.textContent);
+    }
+    const nextText =
+      radioEl.nextSibling?.nodeType === 3
+        ? radioEl.nextSibling.textContent
+        : radioEl.nextElementSibling?.textContent;
+    if (nextText?.trim()) return cleanLabel(nextText);
+    return radioEl.value || '';
+  }
+
+  function extractLabel(el) {
+    if (!el || el.nodeType !== 1) return '';
+    const visualEl = el.tagName === 'SELECT' ? getSelect2Container(el) || el : el;
+
+    if (el.id) {
+      const lbl = document.querySelector(`label[for="${CSS.escape(el.id)}"]`);
+      if (lbl?.textContent?.trim()) return cleanLabel(lbl.textContent);
+    }
+
+    if (el.type !== 'radio') {
+      const wrapLabel = visualEl.closest('label');
+      if (wrapLabel) {
+        const clone = wrapLabel.cloneNode(true);
+        clone.querySelectorAll('input, select, textarea, .select2-container').forEach((n) => n.remove());
+        const txt = cleanLabel(clone.textContent);
+        if (txt && txt.length <= 80) return txt;
+      }
+    }
+
+    const td = visualEl.closest('td');
+    if (td?.previousElementSibling && !td.previousElementSibling.querySelector('input, select, textarea')) {
+      const txt = cleanLabel(td.previousElementSibling.textContent);
+      if (txt && txt.length <= 80) return txt;
+    }
+
+    const container =
+      visualEl.closest('.form-group, .row, .col, [class*="col-"], .field, .input-group') ||
+      visualEl.parentElement;
+    if (container) {
+      const lbl = container.querySelector('label, .control-label, .form-label, .field-label');
+      if (lbl && !lbl.contains(visualEl)) {
+        const txt = cleanLabel(lbl.textContent);
+        if (txt && txt.length <= 80) return txt;
+      }
+    }
+
+    const prev = visualEl.previousElementSibling;
+    if (prev && !prev.querySelector('input, select, textarea')) {
+      const txt = cleanLabel(prev.textContent);
+      if (txt && txt.length <= 80) return txt;
+    }
+
+    const attrText =
+      el.getAttribute('aria-label') || el.getAttribute('placeholder') || el.getAttribute('title') || '';
+    return cleanLabel(attrText).slice(0, 80);
+  }
+
+  function generateSelector(el, fieldType = 'text') {
+    if (!el || el.nodeType !== 1) return '';
+
+    if (fieldType === 'radio' && el.getAttribute('name')) {
+      return `input[type="radio"][name="${CSS.escape(el.getAttribute('name'))}"]`;
+    }
+
+    if (el.id) {
+      const idSel = `#${CSS.escape(el.id)}`;
+      if (document.querySelectorAll(idSel).length === 1) return idSel;
+    }
+
+    const nameAttr = el.getAttribute('name');
+    if (nameAttr) {
+      const tag = el.tagName.toLowerCase();
+      const nameSel = `${tag}[name="${CSS.escape(nameAttr)}"]`;
+      if (document.querySelectorAll(nameSel).length === 1) return nameSel;
+    }
+
+    const path = [];
+    let curr = el;
+    while (curr && curr.nodeType === 1 && curr.tagName !== 'HTML') {
+      if (curr.id) {
+        const idSel = `#${CSS.escape(curr.id)}`;
+        if (document.querySelectorAll(idSel).length === 1) {
+          path.unshift(idSel);
+          break;
+        }
+      }
+
+      let part = curr.tagName.toLowerCase();
+      const stableClasses = Array.from(curr.classList).filter(
+        (c) => !/^(select2-container--|active|focus|hover|open|ng-|is-)/.test(c)
+      );
+      if (stableClasses.length > 0) {
+        part += '.' + stableClasses.slice(0, 2).map((c) => CSS.escape(c)).join('.');
+      }
+
+      const parent = curr.parentElement;
+      if (parent) {
+        const siblings = Array.from(parent.children).filter((s) => s.tagName === curr.tagName);
+        if (siblings.length > 1) part += `:nth-of-type(${siblings.indexOf(curr) + 1})`;
+      }
+
+      path.unshift(part);
+      const candidate = path.join(' > ');
+      if (document.querySelectorAll(candidate).length === 1) return candidate;
+      curr = parent;
+    }
+
+    return path.join(' > ');
+  }
+
+  // =========================================================================
+  // 2. TÌM PHẦN TỬ (SELECTOR + DỰ PHÒNG NHÃN + CHỜ DOM)
+  // =========================================================================
+
+  function getCandidatesForType(type) {
+    if (type === 'table') return Array.from(document.querySelectorAll('table'));
+    if (type === 'click') return Array.from(document.querySelectorAll('button, input[type="button"], input[type="submit"], a.btn, [role="button"], .nav-link, [role="tab"]'));
+    if (type === 'select2') return Array.from(document.querySelectorAll('select.select2-hidden-accessible, .select2-container, select'));
+    if (type === 'select') return Array.from(document.querySelectorAll('select'));
+    if (type === 'checkbox') return Array.from(document.querySelectorAll('input[type="checkbox"]'));
+    if (type === 'radio') return Array.from(document.querySelectorAll('input[type="radio"]'));
+    if (type === 'richtext') return Array.from(document.querySelectorAll('[contenteditable="true"], iframe'));
+    return Array.from(
+      document.querySelectorAll('textarea, input:not([type="hidden"]):not([type="button"]):not([type="submit"]):not([type="reset"]):not([type="checkbox"]):not([type="radio"])')
+    );
+  }
+
+  function findElement(field) {
+    const { selector, label, type = 'text' } = field;
+
+    if (selector) {
+      try {
+        const el = document.querySelector(selector);
+        if (el) return { el, via: 'selector' };
+      } catch {}
+    }
+
+    const targetLabel = normalize(label);
+    if (!targetLabel) return null;
+
+    const candidates = getCandidatesForType(type);
+    let partialMatch = null;
+
+    for (const cand of candidates) {
+      if (type === 'richtext' && !getRichTextBody(cand)) continue;
+      const candLabel =
+        type === 'click'
+          ? normalize(cand.textContent || cand.value || cand.getAttribute('title'))
+          : normalize(extractLabel(cand));
+      if (!candLabel) continue;
+
+      if (candLabel === targetLabel) return { el: cand, via: 'label' };
+      if (!partialMatch && (candLabel.includes(targetLabel) || targetLabel.includes(candLabel))) {
+        partialMatch = cand;
+      }
+    }
+
+    return partialMatch ? { el: partialMatch, via: 'label' } : null;
+  }
+
+  async function findElementWithWait(field, waitMs = 0) {
+    const checkReady = () => {
+      const res = findElement(field);
+      if (!res) return null;
+      if (res.el.disabled || res.el.getAttribute('aria-disabled') === 'true') return null;
+      return res;
+    };
+
+    const immediate = checkReady();
+    if (immediate || waitMs <= 0) return immediate || findElement(field);
+
+    const start = Date.now();
+    while (Date.now() - start < waitMs) {
+      await sleep(120);
+      const ready = checkReady();
+      if (ready) return ready;
+    }
+
+    return findElement(field);
+  }
+
+  // =========================================================================
+  // 3. XỬ LÝ DROPDOWN BẢNG AJAX & CÁC LOẠI INPUT
+  // =========================================================================
+
+  function getRadioGroup(el) {
+    if (el.name) {
+      const scope = el.form || document;
+      return Array.from(scope.querySelectorAll(`input[type="radio"][name="${CSS.escape(el.name)}"]`));
+    }
+    return [el];
+  }
+
+  function isFieldFilled(el, type) {
+    if (type === 'checkbox') return el.checked;
+    if (type === 'radio') return getRadioGroup(el).some((r) => r.checked);
+    if (type === 'richtext') {
+      const body = getRichTextBody(el);
+      return Boolean(body && body.textContent.trim() !== '');
+    }
+    if (type === 'select2') {
+      const container = getSelect2Container(el);
+      if (container && getSelect2Text(container)) return true;
+      return el.tagName === 'SELECT' && Boolean(el.value && el.value.trim() !== '');
+    }
+    return Boolean(el.value && el.value.trim() !== '');
+  }
+
+  function waitForTableDropdownOption(keyword, timeoutMs = 4500) {
+    const target = normalize(keyword);
+    const IGNORE_PATTERNS = [
+      'đang tìm kiếm',
+      'searching',
+      'loading',
+      'không tìm thấy',
+      'no results',
+      'nhập ít nhất'
+    ];
+
+    const findMatch = () => {
+      const rawItems = Array.from(
+        document.querySelectorAll(
+          '.select2-container--open .select2-results__option, #select2-drop .select2-result-selectable, #select2-drop .select2-result-label, .select2-results tbody tr'
+        )
+      );
+
+      const validItems = rawItems.filter((item) => {
+        if (item.closest('thead') || item.querySelector('th')) return false;
+        if (item.getAttribute('aria-disabled') === 'true') return false;
+        if (item.classList.contains('loading-results') || item.classList.contains('select2-results__message')) {
+          return false;
+        }
+        const txt = normalize(item.textContent);
+        if (!txt) return false;
+        if (IGNORE_PATTERNS.some((p) => txt.includes(p))) return false;
+        return true;
+      });
+
+      if (!validItems.length) return null;
+
+      const exactCell = validItems.find((item) =>
+        Array.from(item.querySelectorAll('td, span, div, b, strong')).some(
+          (cell) => normalize(cell.textContent) === target
+        )
+      );
+      if (exactCell) return exactCell;
+
+      return (
+        validItems.find((item) => normalize(item.textContent) === target) ||
+        validItems.find((item) => normalize(item.textContent).startsWith(`${target} `)) ||
+        validItems.find((item) => normalize(item.textContent).startsWith(target)) ||
+        validItems.find((item) => normalize(item.textContent).includes(target)) ||
+        null
+      );
+    };
+
+    return new Promise((resolve) => {
+      const immediate = findMatch();
+      if (immediate) return resolve(immediate);
+
+      const observer = new MutationObserver(() => {
+        const match = findMatch();
+        if (match) {
+          cleanup();
+          resolve(match);
+        }
+      });
+
+      const timer = setTimeout(() => {
+        cleanup();
+        resolve(null);
+      }, timeoutMs);
+
+      function cleanup() {
+        observer.disconnect();
+        clearTimeout(timer);
+      }
+
+      observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+    });
+  }
+
+  async function clearSelect2Selection(container, isMultiple) {
+    if (!container) return;
+    if (isMultiple) {
+      let guard = 0;
+      while (guard < 40) {
+        const removeBtn = container.querySelector('.select2-selection__choice__remove, .select2-search-choice-close');
+        if (!removeBtn) break;
+        removeBtn.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+        removeBtn.click();
+        guard++;
+        await sleep(45);
+      }
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await sleep(80);
+    } else {
+      const clearBtn = container.querySelector('.select2-selection__clear, .select2-search-choice-close');
+      if (clearBtn) {
+        clearBtn.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+        clearBtn.click();
+        await sleep(80);
+      }
+    }
+  }
+
+  async function selectOneSelect2Item(container, keyword, { isMultiple = false } = {}) {
+    const trigger =
+      container.querySelector('.select2-selection') ||
+      container.querySelector('.select2-choice') ||
+      container;
+
+    if (!container.classList.contains('select2-container--open')) {
+      trigger.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+      if (isMultiple) {
+        trigger.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true }));
+        trigger.click();
+      }
+      await sleep(110);
+    }
+
+    const searchInput = isMultiple
+      ? container.querySelector('.select2-search__field, .select2-input') ||
+        document.querySelector('.select2-container--open .select2-search__field')
+      : document.querySelector('.select2-container--open .select2-search__field') ||
+        container.querySelector('.select2-search__field') ||
+        document.querySelector('#select2-drop .select2-input');
+
+    if (searchInput) {
+      searchInput.focus();
+      setNativeValue(searchInput, '', { blur: false });
+      setNativeValue(searchInput, keyword, { blur: false });
+      searchInput.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: 'a' }));
+      await sleep(120);
+    }
+
+    const matched = await waitForTableDropdownOption(keyword, 4500);
+    if (matched) {
+      const clickable = matched.closest('.select2-results__option, .select2-result-selectable') || matched;
+      if (isMultiple && clickable.getAttribute('aria-selected') === 'true') {
+        if (searchInput) setNativeValue(searchInput, '', { blur: false });
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        return true;
+      }
+
+      clickable.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+      clickable.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true }));
+      clickable.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+      return true;
+    }
+
+    if (searchInput) setNativeValue(searchInput, '', { blur: false });
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    return false;
+  }
+
+  async function fillSelect2(el, rawValue, mode) {
+    const container = getSelect2Container(el);
+    if (!container) return false;
+
+    const isMultiple = isMultiSelect2(el, container);
+    if (mode === 'overwrite') await clearSelect2Selection(container, isMultiple);
+
+    const keywords = isMultiple
+      ? String(rawValue || '').split(/[;,\n]+/).map((s) => s.trim()).filter(Boolean)
+      : [String(rawValue || '').trim()].filter(Boolean);
+
+    if (!keywords.length) return false;
+
+    let anyOk = false;
+    for (const kw of keywords) {
+      const ok = await selectOneSelect2Item(container, kw, { isMultiple });
+      if (ok) anyOk = true;
+      if (isMultiple) await sleep(180);
+    }
+
+    if (isMultiple) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    if (anyOk) highlight(container);
+    return anyOk;
+  }
+
+  function fillStandardSelect(el, val) {
+    const target = normalize(val);
+    const matched = Array.from(el.options).find(
+      (opt) =>
+        normalize(opt.value) === target ||
+        normalize(opt.text) === target ||
+        normalize(opt.text).includes(target)
+    );
+    if (!matched) return false;
+    setNativeValue(el, matched.value);
+    highlight(el);
+    return true;
+  }
+
+  function fillRadio(el, val) {
+    const group = getRadioGroup(el);
+    const target = normalize(val);
+    const matched =
+      !target || target === 'true'
+        ? el
+        : group.find((r) => normalize(r.value) === target) ||
+          group.find((r) => normalize(getRadioOptionLabel(r)) === target) ||
+          group.find((r) => normalize(getRadioOptionLabel(r)).includes(target));
+
+    if (!matched) return false;
+    if (!matched.checked) {
+      matched.click();
+      matched.checked = true;
+      matched.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+    highlight(matched.closest('label') || matched);
+    return true;
+  }
+
+  function fillRichText(el, val, mode) {
+    const body = getRichTextBody(el);
+    if (!body) return false;
+    const htmlChunk = escapeHtml(val).replace(/\n/g, '<br>');
+    const hasContent = body.textContent.trim() !== '';
+
+    body.innerHTML = mode === 'append' && hasContent ? `${body.innerHTML}<br>${htmlChunk}` : htmlChunk;
+    body.dispatchEvent(new Event('input', { bubbles: true }));
+    body.dispatchEvent(new Event('change', { bubbles: true }));
+    body.dispatchEvent(new Event('blur', { bubbles: true }));
+    highlight(el);
+    return true;
+  }
+
+  // =========================================================================
+  // 4. ĐIỀN & QUÉT NGƯỢC MÃ BỆNH ICD10
+  // =========================================================================
+
+  function extractIcdToken(text, fallbackVal = '') {
+    const icdRegex = /\b([A-Z]\d{2}(?:\.\d{1,2})?)\b/i;
+    const m1 = String(text || '').match(icdRegex);
+    if (m1) return m1[1].toUpperCase();
+    const m2 = String(fallbackVal || '').match(icdRegex);
+    if (m2) return m2[1].toUpperCase();
+    return String(text || '').trim();
+  }
+
+  function readIcdFieldValues(el, isMulti) {
+    if (!el) return [];
+    const container = getSelect2Container(el);
+    const origin = el.tagName === 'SELECT' ? el : getSelect2Origin(container);
+    const results = [];
+
+    if (origin?.tagName === 'SELECT') {
+      const selectedOpts = Array.from(origin.selectedOptions || []).filter((o) => o.value || o.textContent.trim());
+      selectedOpts.forEach((opt) => {
+        const token = extractIcdToken(opt.textContent, opt.value);
+        if (token) results.push(token);
+      });
+    }
+
+    if (!results.length && container) {
+      getSelect2Items(container).forEach((item) => {
+        const token = extractIcdToken(item);
+        if (token) results.push(token);
+      });
+    }
+
+    if (!results.length && !container && el.value?.trim()) {
+      const parts = isMulti ? el.value.split(/[;,\n]+/) : [el.value];
+      parts.forEach((p) => {
+        const token = extractIcdToken(p);
+        if (token) results.push(token);
+      });
+    }
+
+    return Array.from(new Set(results));
+  }
+
+  function captureDiagnosis({ map = {} }) {
+    const elChinh = map.benhChinh ? document.querySelector(map.benhChinh) : null;
+    const elPhu = map.benhPhu ? document.querySelector(map.benhPhu) : null;
+    if (!elChinh && !elPhu) return { matchedFrame: false };
+
+    const chinhList = readIcdFieldValues(elChinh, false);
+    const phuList = readIcdFieldValues(elPhu, true);
+
+    if (elChinh && chinhList.length) highlight(getSelect2Container(elChinh) || elChinh, '#0ea5e9');
+    if (elPhu && phuList.length) highlight(getSelect2Container(elPhu) || elPhu, '#0ea5e9');
+
+    return {
+      matchedFrame: true,
+      benhChinh: chinhList[0] || '',
+      benhPhu: phuList.join(', ')
+    };
+  }
+
+  async function fillDiagnosis({ map = {}, benhChinh = '', benhPhu = '', overwriteSecondary = false }) {
+    const elChinh = map.benhChinh ? document.querySelector(map.benhChinh) : null;
+    const elPhu = map.benhPhu ? document.querySelector(map.benhPhu) : null;
+    if (!elChinh && !elPhu) return { matchedFrame: false };
+
+    let chinhOk = false;
+    let phuOk = 0;
+    const secondaryList = String(benhPhu || '')
+      .split(/[;,\n]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const failed = [];
+
+    const chinhCode = String(benhChinh || '').trim();
+    if (chinhCode && elChinh) {
+      const container = getSelect2Container(elChinh);
+      if (container) {
+        await clearSelect2Selection(container, false);
+        chinhOk = await selectOneSelect2Item(container, chinhCode, { isMultiple: false });
+        if (chinhOk) highlight(container);
+      } else if (elChinh.tagName === 'SELECT') {
+        chinhOk = fillStandardSelect(elChinh, chinhCode);
+      } else {
+        setNativeValue(elChinh, chinhCode);
+        highlight(elChinh);
+        chinhOk = true;
+      }
+      if (!chinhOk) failed.push(`Bệnh chính "${chinhCode}"`);
+      await sleep(250);
+    }
+
+    if (elPhu && (secondaryList.length > 0 || overwriteSecondary)) {
+      const container = getSelect2Container(elPhu);
+      if (container) {
+        const isMulti = isMultiSelect2(elPhu, container);
+        if (overwriteSecondary) await clearSelect2Selection(container, isMulti);
+        for (const code of secondaryList) {
+          const ok = await selectOneSelect2Item(container, code, { isMultiple: isMulti });
+          if (ok) phuOk++;
+          else failed.push(`Bệnh phụ "${code}"`);
+          await sleep(180);
+        }
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        if (phuOk > 0 || overwriteSecondary) highlight(container);
+      } else if (secondaryList.length > 0) {
+        setNativeValue(elPhu, secondaryList.join('; '));
+        highlight(elPhu);
+        phuOk = secondaryList.length;
+      }
+    }
+
+    return { matchedFrame: true, chinhRequested: Boolean(chinhCode), chinhOk, phuOk, phuTotal: secondaryList.length, failed };
+  }
+
+  // =========================================================================
+  // 5. ĐIỀN & QUÉT NGƯỢC TOA THUỐC ĐANG KÊ TRÊN HIS
+  // =========================================================================
+
+  function getCellText(cell) {
+    if (!cell) return '';
+    const input = cell.querySelector('input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]), textarea');
+    if (input) return (input.value || '').trim();
+    const sel = cell.querySelector('select');
+    if (sel) {
+      const s2 = getSelect2Container(sel);
+      if (s2) return getSelect2Text(s2);
+      return (sel.options[sel.selectedIndex]?.text || sel.value || '').trim();
+    }
+    return cell.textContent.replace(/\s+/g, ' ').trim();
+  }
+
+  function detectPrescriptionTableColumns(table) {
+    const headerRow =
+      table.querySelector('thead tr:last-child') ||
+      table.querySelector('thead tr') ||
+      table.querySelector('tr');
+    if (!headerRow) return null;
+
+    const headers = Array.from(headerRow.children).map((th) => normalize(th.textContent));
+    const cols = {};
+
+    headers.forEach((h, idx) => {
+      if (!h) return;
+      if (cols.kho === undefined && (h === 'kho' || h.includes('kho thuốc') || h.includes('kho cấp') || h.includes('tên kho'))) {
+        cols.kho = idx;
+      } else if (cols.maThuoc === undefined && (h === 'mã' || h.includes('mã thuốc') || h.includes('mã vt') || h.includes('mã hàng'))) {
+        cols.maThuoc = idx;
+      } else if (cols.tenThuoc === undefined && (h.includes('tên thuốc') || h === 'thuốc' || h.includes('tên hàng') || h.includes('vật tư'))) {
+        cols.tenThuoc = idx;
+      } else if (cols.soLuong === undefined && (h === 'sl' || h.includes('số lượng') || h.includes('sl cấp') || h.includes('sl kê'))) {
+        cols.soLuong = idx;
+      } else if (cols.lieuLan === undefined && (h.includes('liều/lần') || h.includes('sl/lần') || h.includes('liều lần'))) {
+        cols.lieuLan = idx;
+      } else if (cols.soLan === undefined && (h.includes('số lần') || h.includes('lần/ngày'))) {
+        cols.soLan = idx;
+      } else if (cols.soNgay === undefined && (h.includes('số ngày') || h === 'ngày')) {
+        cols.soNgay = idx;
+      } else if (cols.lieuDung === undefined && (h.includes('liều dùng') || h.includes('hướng dẫn'))) {
+        cols.lieuDung = idx;
+      } else if (cols.cachDung === undefined && (h.includes('cách dùng') || h.includes('đường dùng'))) {
+        cols.cachDung = idx;
+      }
+    });
+
+    const hasDrugCol = cols.maThuoc !== undefined || cols.tenThuoc !== undefined;
+    const hasMetaCol = cols.soLuong !== undefined || cols.lieuDung !== undefined || cols.cachDung !== undefined;
+    return hasDrugCol && hasMetaCol ? { cols, headerRow } : null;
+  }
+
+  function capturePrescription({ map = {} }) {
+    let targetTable = null;
+    let detected = null;
+
+    if (map.rxTable) {
+      try {
+        const el = document.querySelector(map.rxTable);
+        targetTable = el?.tagName === 'TABLE' ? el : el?.closest('table') || el?.querySelector('table');
+        if (targetTable) detected = detectPrescriptionTableColumns(targetTable);
+      } catch {}
+    }
+
+    if (!targetTable) {
+      const visibleTables = Array.from(document.querySelectorAll('table')).filter((t) => {
+        if (!isVisible(t)) return false;
+        if (t.closest('.select2-container, .select2-dropdown, #select2-drop')) return false;
+        return true;
+      });
+
+      for (const tbl of visibleTables) {
+        const info = detectPrescriptionTableColumns(tbl);
+        if (info) {
+          targetTable = tbl;
+          detected = info;
+          break;
+        }
+      }
+    }
+
+    if (!targetTable || !detected) return { matchedFrame: false };
+
+    const { cols, headerRow } = detected;
+    const rows = targetTable.tBodies?.length
+      ? Array.from(targetTable.tBodies).flatMap((tb) => Array.from(tb.rows))
+      : Array.from(targetTable.querySelectorAll('tr')).filter((tr) => tr !== headerRow);
+
+    let fallbackKho = '';
+    if (map.kho) {
+      const khoEl = document.querySelector(map.kho);
+      if (khoEl) {
+        const khoTxt = getSelect2Container(khoEl) ? getSelect2Text(getSelect2Container(khoEl)) : khoEl.value || '';
+        fallbackKho = khoTxt.split('-')[0].trim();
+      }
+    }
+
+    const drugs = [];
+    for (const tr of rows) {
+      if (!isVisible(tr)) continue;
+      const cells = Array.from(tr.cells);
+      if (cells.length < 2) continue;
+
+      const ma = cols.maThuoc !== undefined ? getCellText(cells[cols.maThuoc]) : '';
+      const ten = cols.tenThuoc !== undefined ? getCellText(cells[cols.tenThuoc]) : '';
+      const thuoc = ma || ten;
+      const normThuoc = normalize(thuoc);
+
+      if (!thuoc || normThuoc.includes('tổng cộng') || normThuoc.includes('thành tiền') || normThuoc.includes('không có dữ liệu')) {
+        continue;
+      }
+
+      const rawSl = cols.soLuong !== undefined ? getCellText(cells[cols.soLuong]) : '';
+      const cleanNum = (s) => (s.match(/[\d.,]+/)?.[0] || s).trim();
+
+      drugs.push({
+        kho: (cols.kho !== undefined ? getCellText(cells[cols.kho]) : '') || fallbackKho,
+        thuoc,
+        soLuong: cleanNum(rawSl),
+        lieuLan: cols.lieuLan !== undefined ? cleanNum(getCellText(cells[cols.lieuLan])) : '',
+        soLan: cols.soLan !== undefined ? cleanNum(getCellText(cells[cols.soLan])) : '',
+        soNgay: cols.soNgay !== undefined ? cleanNum(getCellText(cells[cols.soNgay])) : '',
+        lieuDung: cols.lieuDung !== undefined ? getCellText(cells[cols.lieuDung]) : '',
+        cachDung: cols.cachDung !== undefined ? getCellText(cells[cols.cachDung]) : ''
+      });
+    }
+
+    let loiDan = '';
+    if (map.loiDan) {
+      const ldEl = document.querySelector(map.loiDan);
+      if (ldEl) loiDan = (ldEl.value || ldEl.textContent || '').trim();
+    }
+
+    if (drugs.length > 0) highlight(targetTable, '#0ea5e9', `Đã quét ${drugs.length} thuốc`);
+    return { matchedFrame: true, drugs, loiDan, defaultKho: fallbackKho };
+  }
+
+  async function selectHisDropdown(selector, keyword, { skipIfMatched = false } = {}) {
+    if (!selector || !keyword) return true;
+    const el = document.querySelector(selector);
+    if (!el) return false;
+
+    const container = getSelect2Container(el);
+    if (container) {
+      const currentText = normalize(getSelect2Text(container));
+      const target = normalize(keyword);
+      if (skipIfMatched && currentText && currentText.includes(target)) return true;
+
+      await clearSelect2Selection(container, false);
+      const ok = await selectOneSelect2Item(container, keyword, { isMultiple: false });
+      if (ok) highlight(container);
+      return ok;
+    }
+
+    if (el.tagName === 'SELECT') return fillStandardSelect(el, keyword);
+    setNativeValue(el, keyword);
+    highlight(el);
+    return true;
+  }
+
+  async function waitForDrugCleared(thuocSelector, timeoutMs = 3500) {
+    const el = document.querySelector(thuocSelector);
+    if (!el) return;
+    const container = getSelect2Container(el);
+    const start = Date.now();
+
+    while (Date.now() - start < timeoutMs) {
+      if (rxAborted) return;
+      const txt = container ? normalize(getSelect2Text(container)) : normalize(el.value);
+      if (!txt || txt === 'thuốc' || txt === 'chọn thuốc') {
+        await sleep(220);
+        return;
+      }
+      await sleep(150);
+    }
+  }
+
+  async function fillQuickInput(selector, value) {
+    if (!selector || value === undefined || value === null || String(value).trim() === '') return;
+    const el = document.querySelector(selector);
+    if (!el) return;
+
+    if (getSelect2Container(el)) await selectHisDropdown(selector, String(value));
+    else if (el.tagName === 'SELECT') fillStandardSelect(el, String(value));
+    else {
+      setNativeValue(el, String(value));
+      highlight(el);
+    }
+  }
+
+  async function fillPrescription({ map = {}, drugs = [], loiDan = '' }) {
+    const hasThuoc = Boolean(map.thuoc && document.querySelector(map.thuoc));
+    const hasBtnChon = Boolean(map.btnChon && document.querySelector(map.btnChon));
+    if (!hasThuoc || !hasBtnChon) return { matchedFrame: false };
+
+    rxAborted = false;
+    let success = 0;
+    const failed = [];
+
+    for (let i = 0; i < drugs.length; i++) {
+      if (rxAborted) break;
+      const d = drugs[i];
+
+      if (d.kho && map.kho) {
+        const okKho = await selectHisDropdown(map.kho, d.kho, { skipIfMatched: true });
+        if (!okKho) {
+          failed.push(`Thuốc #${i + 1}: không chọn được kho "${d.kho}"`);
+          continue;
+        }
+        await sleep(450);
+      }
+
+      if (rxAborted) break;
+
+      const okThuoc = await selectHisDropdown(map.thuoc, d.thuoc);
+      if (!okThuoc) {
+        failed.push(`Thuốc #${i + 1}: không tìm thấy "${d.thuoc}"`);
+        continue;
+      }
+      await sleep(400);
+
+      if (rxAborted) break;
+
+      await fillQuickInput(map.soLuong, d.soLuong);
+      await fillQuickInput(map.lieuLan, d.lieuLan);
+      await fillQuickInput(map.soLan, d.soLan);
+      await fillQuickInput(map.soNgay, d.soNgay);
+      await sleep(220);
+
+      await fillQuickInput(map.lieuDung, d.lieuDung);
+      await fillQuickInput(map.cachDung, d.cachDung);
+      await sleep(100);
+
+      if (rxAborted) break;
+
+      const btnChon = document.querySelector(map.btnChon);
+      if (!btnChon) {
+        failed.push(`Thuốc #${i + 1}: mất nút Chọn`);
+        continue;
+      }
+      btnChon.click();
+      highlight(btnChon, '#0ea5e9');
+      success++;
+
+      await waitForDrugCleared(map.thuoc, 3500);
+    }
+
+    if (!rxAborted && loiDan && map.loiDan) {
+      await fillQuickInput(map.loiDan, loiDan);
+    }
+
+    return { matchedFrame: true, success, total: drugs.length, failed, aborted: rxAborted };
+  }
+
+  function stopPrescription() {
+    rxAborted = true;
+    return { stopped: true };
+  }
+
+  // =========================================================================
+  // 6. BỘ MÁY ĐIỀN BIỂU MẪU & HOÀN TÁC
+  // =========================================================================
+
+  async function fill({ fields = [], mode = 'skip' }) {
+    const filledIndices = [];
+    const skippedIndices = [];
+    const fallbackIndices = [];
+    const snapshot = [];
+
+    for (let i = 0; i < fields.length; i++) {
+      const field = fields[i];
+      const { type = 'text', value = '', delayMs = 0 } = field;
+      if (!field.selector && !field.label) continue;
+
+      const delay = Math.max(0, Number(delayMs) || 0);
+      if (delay > 0) await sleep(delay);
+
+      const found = await findElementWithWait(field, delay > 0 ? 2200 : 0);
+      if (!found) continue;
+
+      const { el, via } = found;
+      const alreadyFilled = isFieldFilled(el, type);
+
+      if (mode === 'skip' && alreadyFilled) {
+        skippedIndices.push(i);
+        continue;
+      }
+
+      if (mode === 'append' && alreadyFilled) {
+        const canAppend =
+          type === 'text' ||
+          type === 'richtext' ||
+          (type === 'select2' && isMultiSelect2(el, getSelect2Container(el)));
+        if (!canAppend) {
+          skippedIndices.push(i);
+          continue;
+        }
+      }
+
+      const snapItem = { selector: field.selector, label: field.label, type };
+      if (type === 'checkbox') snapItem.value = el.checked;
+      else if (type === 'radio') {
+        const prev = getRadioGroup(el).find((r) => r.checked);
+        snapItem.value = prev ? prev.value : null;
+      } else if (type === 'richtext') snapItem.value = getRichTextBody(el)?.innerHTML || '';
+      else if (type === 'select2') snapItem.value = getSelect2Text(getSelect2Container(el));
+      else snapItem.value = el.value || '';
+      snapshot.push(snapItem);
+
+      let ok = false;
+      if (type === 'select2') ok = await fillSelect2(el, value, mode);
+      else if (type === 'select') ok = fillStandardSelect(el, value);
+      else if (type === 'checkbox') {
+        const shouldCheck = value === true || normalize(value) === 'true' || value === '1';
+        if (el.checked !== shouldCheck) el.click();
+        highlight(el);
+        ok = true;
+      } else if (type === 'radio') ok = fillRadio(el, value);
+      else if (type === 'richtext') ok = fillRichText(el, value, mode);
+      else {
+        const nextVal = mode === 'append' && alreadyFilled ? `${el.value}\n${value}` : value;
+        setNativeValue(el, nextVal);
+        highlight(el);
+        ok = true;
+      }
+
+      if (ok) {
+        filledIndices.push(i);
+        if (via === 'label') fallbackIndices.push(i);
+      }
+    }
+
+    if (snapshot.length > 0) lastSnapshot = snapshot;
+    return { filledIndices, skippedIndices, fallbackIndices };
+  }
+
+  async function undo() {
+    if (!lastSnapshot.length) return { restored: 0 };
+    let restored = 0;
+
+    for (const item of lastSnapshot) {
+      const found = findElement(item);
+      if (!found) continue;
+      const { el } = found;
+
+      if (item.type === 'checkbox') {
+        if (el.checked !== item.value) el.click();
+        restored++;
+      } else if (item.type === 'radio') {
+        const group = getRadioGroup(el);
+        if (item.value === null) group.forEach((r) => (r.checked = false));
+        else group.find((r) => r.value === item.value)?.click();
+        restored++;
+      } else if (item.type === 'richtext') {
+        const body = getRichTextBody(el);
+        if (body) {
+          body.innerHTML = item.value;
+          body.dispatchEvent(new Event('input', { bubbles: true }));
+          restored++;
+        }
+      } else if (item.type === 'select2') {
+        const container = getSelect2Container(el);
+        if (item.value) await fillSelect2(el, item.value, 'overwrite');
+        else await clearSelect2Selection(container, isMultiSelect2(el, container));
+        restored++;
+      } else {
+        setNativeValue(el, item.value || '');
+        restored++;
+      }
+      highlight(el, '#f59e0b');
+    }
+
+    lastSnapshot = [];
+    return { restored };
+  }
+
+  // =========================================================================
+  // 7. CAPTURE FORM (HỖ TRỢ LOẠI TRỪ Ô ICD & KÊ ĐƠN), TEST & CLICK-TO-PICK
+  // =========================================================================
+
+  function captureForm(opts = {}) {
+    const excludeSet = new Set();
+    const excludeSelectors = Array.isArray(opts?.excludeSelectors) ? opts.excludeSelectors : [];
+
+    excludeSelectors.forEach((sel) => {
+      if (!sel) return;
+      try {
+        const el = document.querySelector(sel);
+        if (!el) return;
+        excludeSet.add(el);
+        const s2 = getSelect2Container(el);
+        if (s2) excludeSet.add(s2);
+        const origin = getSelect2Origin(el);
+        if (origin) excludeSet.add(origin);
+      } catch {}
+    });
+
+    const fields = [];
+    const visited = new Set();
+    const visitedRadioGroups = new Set();
+
+    const nodes = document.querySelectorAll(
+      'input, textarea, select, [contenteditable="true"], .select2-container, iframe'
+    );
+
+    for (const node of nodes) {
+      if (visited.has(node) || excludeSet.has(node)) continue;
+      if (node.closest('#select2-drop') || (node.classList.contains('select2-search__field') && node.closest('.select2-container'))) {
+        continue;
+      }
+
+      if (node.classList.contains('select2-container') || (node.tagName === 'SELECT' && getSelect2Container(node))) {
+        const container = node.classList.contains('select2-container') ? node : getSelect2Container(node);
+        const origin = node.tagName === 'SELECT' ? node : getSelect2Origin(container);
+        if (container) visited.add(container);
+        if (origin) visited.add(origin);
+        if (excludeSet.has(container) || excludeSet.has(origin)) continue;
+        if (!container || !isVisible(container)) continue;
+
+        const val = getSelect2Text(container);
+        if (!val) continue;
+        const targetEl = origin || container;
+        fields.push({ selector: generateSelector(targetEl, 'select2'), label: extractLabel(targetEl), type: 'select2', value: val, delayMs: 0 });
+        continue;
+      }
+
+      if (node.isContentEditable || node.tagName === 'IFRAME') {
+        const body = getRichTextBody(node);
+        if (!body || !isVisible(node) || node.parentElement?.closest('[contenteditable="true"]')) continue;
+        const val = body.innerText?.trim();
+        if (!val) continue;
+        visited.add(node);
+        fields.push({ selector: generateSelector(node, 'richtext'), label: extractLabel(node), type: 'richtext', value: val, delayMs: 0 });
+        continue;
+      }
+
+      if (!isVisible(node) || node.disabled || node.readOnly) continue;
+
+      if (node.tagName === 'SELECT') {
+        if (!node.value) continue;
+        const text = node.options[node.selectedIndex]?.text?.trim() || node.value;
+        visited.add(node);
+        fields.push({ selector: generateSelector(node, 'select'), label: extractLabel(node), type: 'select', value: text, delayMs: 0 });
+        continue;
+      }
+
+      if (node.tagName === 'INPUT' && node.type === 'checkbox') {
+        if (!node.checked) continue;
+        visited.add(node);
+        fields.push({ selector: generateSelector(node, 'checkbox'), label: extractLabel(node), type: 'checkbox', value: 'true', delayMs: 0 });
+        continue;
+      }
+
+      if (node.tagName === 'INPUT' && node.type === 'radio') {
+        if (!node.checked) continue;
+        const groupKey = node.name || generateSelector(node, 'radio');
+        if (visitedRadioGroups.has(groupKey)) continue;
+        visitedRadioGroups.add(groupKey);
+        visited.add(node);
+        fields.push({ selector: generateSelector(node, 'radio'), label: extractLabel(node), type: 'radio', value: getRadioOptionLabel(node) || node.value, delayMs: 0 });
+        continue;
+      }
+
+      if (
+        node.tagName === 'TEXTAREA' ||
+        (node.tagName === 'INPUT' && !['hidden', 'button', 'submit', 'reset', 'file', 'image'].includes(node.type))
+      ) {
+        if (!node.value || !node.value.trim()) continue;
+        visited.add(node);
+        fields.push({ selector: generateSelector(node, 'text'), label: extractLabel(node), type: 'text', value: node.value, delayMs: 0 });
+      }
+    }
+
+    return { fields };
+  }
+
+  function testField(field) {
+    const found = findElement(field);
+    if (!found) return { found: false };
+
+    const { el, via } = found;
+    const visualEl = field.type === 'select2' ? getSelect2Container(el) || el : el;
+    visualEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+
+    const color = via === 'selector' ? '#0ea5e9' : '#f59e0b';
+    const badge = via === 'selector' ? 'Khớp Selector' : 'Khớp Nhãn dự phòng';
+    highlight(visualEl, color, badge);
+    return { found: true, via };
+  }
+
+  function resolveTarget(rawEl) {
+    if (!rawEl || rawEl.nodeType !== 1) return null;
+
+    const s2Container = rawEl.closest('.select2-container');
+    if (s2Container) {
+      const targetEl = getSelect2Origin(s2Container) || s2Container;
+      return { targetEl, highlightEl: s2Container, fieldType: 'select2', label: extractLabel(targetEl), currentValue: getSelect2Text(s2Container) };
+    }
+
+    const editable = rawEl.closest('[contenteditable="true"]');
+    if (editable) {
+      return { targetEl: editable, highlightEl: editable, fieldType: 'richtext', label: extractLabel(editable), currentValue: editable.innerText?.trim() || '' };
+    }
+
+    if (rawEl.tagName === 'IFRAME' && getRichTextBody(rawEl)) {
+      return { targetEl: rawEl, highlightEl: rawEl, fieldType: 'richtext', label: extractLabel(rawEl), currentValue: getRichTextBody(rawEl)?.innerText?.trim() || '' };
+    }
+
+    let el = rawEl;
+    const label = rawEl.closest('label');
+    if (label?.htmlFor) {
+      const linked = document.getElementById(label.htmlFor);
+      if (linked) el = linked;
+    }
+
+    if (el.tagName === 'SELECT') {
+      const container = getSelect2Container(el);
+      if (container) {
+        return { targetEl: el, highlightEl: container, fieldType: 'select2', label: extractLabel(el), currentValue: getSelect2Text(container) };
+      }
+      return { targetEl: el, highlightEl: el, fieldType: 'select', label: extractLabel(el), currentValue: el.options[el.selectedIndex]?.text?.trim() || el.value || '' };
+    }
+
+    if (el.tagName === 'INPUT' && el.type === 'checkbox') {
+      return { targetEl: el, highlightEl: el, fieldType: 'checkbox', label: extractLabel(el), currentValue: el.checked ? 'true' : 'false' };
+    }
+
+    if (el.tagName === 'INPUT' && el.type === 'radio') {
+      return { targetEl: el, highlightEl: el.closest('label') || el, fieldType: 'radio', label: extractLabel(el), currentValue: getRadioOptionLabel(el) || el.value };
+    }
+
+    if (el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && !['button', 'submit', 'reset', 'hidden'].includes(el.type))) {
+      return { targetEl: el, highlightEl: el, fieldType: 'text', label: extractLabel(el), currentValue: el.value || '' };
+    }
+
+    const btn = rawEl.closest('button, input[type="button"], input[type="submit"], a.btn, [role="button"], .nav-link, [role="tab"]');
+    if (btn) {
+      return { targetEl: btn, highlightEl: btn, fieldType: 'click', label: cleanLabel(btn.textContent || btn.value), currentValue: '' };
+    }
+
+    const table = rawEl.closest('table');
+    if (table) {
+      return { targetEl: table, highlightEl: table, fieldType: 'table', label: 'Bảng dữ liệu', currentValue: '' };
+    }
+
+    return null;
+  }
+
+  function createPickerUI() {
+    if (overlayEl) return;
+
+    overlayEl = document.createElement('div');
+    Object.assign(overlayEl.style, {
+      position: 'fixed',
+      pointerEvents: 'none',
+      zIndex: '2147483646',
+      border: '2px solid #0ea5e9',
+      background: 'rgba(14, 165, 233, 0.12)',
+      borderRadius: '4px',
+      display: 'none',
+      transition: 'all 0.06s ease'
+    });
+
+    tooltipEl = document.createElement('div');
+    Object.assign(tooltipEl.style, {
+      position: 'fixed',
+      pointerEvents: 'none',
+      zIndex: '2147483647',
+      background: '#0f172a',
+      color: '#f8fafc',
+      fontSize: '11px',
+      fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+      padding: '3px 7px',
+      borderRadius: '4px',
+      boxShadow: '0 2px 8px rgba(0,0,0,0.25)',
+      whiteSpace: 'nowrap',
+      maxWidth: '360px',
+      overflow: 'hidden',
+      textOverflow: 'ellipsis',
+      display: 'none'
+    });
+
+    document.documentElement.append(overlayEl, tooltipEl);
+  }
+
+  function removePickerUI() {
+    overlayEl?.remove();
+    tooltipEl?.remove();
+    overlayEl = null;
+    tooltipEl = null;
+  }
+
+  function onPickerMouseMove(e) {
+    const info = resolveTarget(e.target);
+    currentPickedInfo = info;
+
+    if (!info) {
+      if (overlayEl) overlayEl.style.display = 'none';
+      if (tooltipEl) tooltipEl.style.display = 'none';
+      return;
+    }
+
+    const rect = info.highlightEl.getBoundingClientRect();
+    const selector = generateSelector(info.targetEl, info.fieldType);
+    info.selector = selector;
+
+    overlayEl.style.display = 'block';
+    overlayEl.style.top = `${rect.top}px`;
+    overlayEl.style.left = `${rect.left}px`;
+    overlayEl.style.width = `${rect.width}px`;
+    overlayEl.style.height = `${rect.height}px`;
+
+    const labelPreview = info.label ? ` · "${info.label}"` : '';
+    const multiPrefix = pickerMulti ? `(#${multiPickCount + 1}) ` : '';
+    tooltipEl.textContent = `${multiPrefix}[${info.fieldType.toUpperCase()}] ${selector}${labelPreview}`;
+    tooltipEl.style.display = 'block';
+
+    const topPos = rect.top > 26 ? rect.top - 24 : rect.bottom + 4;
+    const leftPos = Math.max(4, Math.min(rect.left, window.innerWidth - 370));
+    tooltipEl.style.top = `${topPos}px`;
+    tooltipEl.style.left = `${leftPos}px`;
+  }
+
+  function onPickerBlockEvent(e) {
+    e.preventDefault();
+    e.stopPropagation();
+    e.stopImmediatePropagation();
+  }
+
+  function onPickerClick(e) {
+    e.preventDefault();
+    e.stopPropagation();
+    e.stopImmediatePropagation();
+
+    const info = resolveTarget(e.target) || currentPickedInfo;
+    if (!info) return;
+
+    const selector = info.selector || generateSelector(info.targetEl, info.fieldType);
+    const parentTable = e.target?.closest?.('table');
+    const tableSelector = parentTable ? generateSelector(parentTable, 'table') : '';
+    const highlightTarget = info.highlightEl;
+
+    if (pickerMulti) {
+      multiPickCount++;
+      highlight(highlightTarget, '#10b981', `Đã chấm #${multiPickCount}`);
+    } else {
+      stopPicker();
+      highlight(highlightTarget, '#0ea5e9');
+    }
+
+    try {
+      chrome.runtime.sendMessage({
+        type: 'HIS_PICKER_RESULT',
+        data: {
+          selector,
+          tableSelector,
+          label: info.label || '',
+          fieldType: info.fieldType,
+          currentValue: info.currentValue || '',
+          multi: pickerMulti
+        }
+      });
+    } catch {}
+  }
+
+  function onPickerKeyDown(e) {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      stopPicker();
+      try {
+        chrome.runtime.sendMessage({ type: 'HIS_PICKER_CANCEL' });
+      } catch {}
+    }
+  }
+
+  function startPicker(opts = {}) {
+    pickerMulti = Boolean(opts?.multi);
+    multiPickCount = 0;
+    if (isPicking) return { ok: true };
+    isPicking = true;
+    createPickerUI();
+    document.documentElement.style.cursor = 'crosshair';
+
+    document.addEventListener('mousemove', onPickerMouseMove, true);
+    document.addEventListener('mousedown', onPickerBlockEvent, true);
+    document.addEventListener('mouseup', onPickerBlockEvent, true);
+    document.addEventListener('click', onPickerClick, true);
+    document.addEventListener('keydown', onPickerKeyDown, true);
+    return { ok: true };
+  }
+
+  function stopPicker() {
+    if (!isPicking) return { ok: true };
+    isPicking = false;
+    pickerMulti = false;
+    multiPickCount = 0;
+    currentPickedInfo = null;
+    document.documentElement.style.cursor = '';
+
+    document.removeEventListener('mousemove', onPickerMouseMove, true);
+    document.removeEventListener('mousedown', onPickerBlockEvent, true);
+    document.removeEventListener('mouseup', onPickerBlockEvent, true);
+    document.removeEventListener('click', onPickerClick, true);
+    document.removeEventListener('keydown', onPickerKeyDown, true);
+    removePickerUI();
+    return { ok: true };
+  }
+
+  // =========================================================================
+  // 8. THANH NỔI THU GỌN NGAY TRÊN TRANG HIS (SHADOW DOM — CHỈ TOP FRAME)
+  // =========================================================================
+
+  let floatHost = null;
+  let floatShadow = null;
+  let floatRunning = false;
+  let floatRunText = '';
+  let floatState = { enabled: false, collapsed: false, combos: [] };
+
+  function renderFloatingBar() {
+    if (window !== window.top) return;
+
+    if (!floatState.enabled) {
+      floatHost?.remove();
+      floatHost = null;
+      floatShadow = null;
+      return;
+    }
+
+    if (!floatHost) {
+      floatHost = document.createElement('div');
+      floatHost.id = '__his_autofill_float_host__';
+      Object.assign(floatHost.style, {
+        position: 'fixed',
+        top: '10px',
+        right: '16px',
+        zIndex: '2147483645'
+      });
+
+      // Khôi phục vị trí kéo thả đã lưu
+      try {
+        const savedPos = JSON.parse(localStorage.getItem('__his_af_float_pos__') || 'null');
+        if (savedPos && typeof savedPos.left === 'number' && typeof savedPos.top === 'number') {
+          floatHost.style.right = 'auto';
+          floatHost.style.left = `${Math.max(4, Math.min(savedPos.left, window.innerWidth - 120))}px`;
+          floatHost.style.top = `${Math.max(4, Math.min(savedPos.top, window.innerHeight - 44))}px`;
+        }
+      } catch {}
+
+      floatShadow = floatHost.attachShadow({ mode: 'open' });
+      document.documentElement.appendChild(floatHost);
+    }
+
+    const topCombos = [...floatState.combos]
+      .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)))
+      .slice(0, 5);
+
+    const pillsHtml = topCombos.length
+      ? topCombos
+          .map(
+            (c, idx) => `
+          <button class="pill" data-id="${escapeHtml(c.id)}" title="${escapeHtml(c.name)} (Alt+${idx + 1})">
+            <span class="k">${idx + 1}</span>
+            <span class="t">${escapeHtml(c.name)}</span>
+          </button>`
+          )
+          .join('')
+      : `<span class="empty">Chưa có kịch bản</span>`;
+
+    floatShadow.innerHTML = `
+      <style>
+        :host {
+          all: initial;
+          font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        }
+        .bar {
+          display: inline-flex;
+          align-items: center;
+          gap: 4px;
+          padding: 4px 6px;
+          border-radius: 999px;
+          background: rgba(255, 255, 255, 0.94);
+          color: #0f172a;
+          border: 1px solid #cbd5e1;
+          box-shadow: 0 4px 16px rgba(15, 23, 42, 0.14);
+          backdrop-filter: blur(8px);
+          max-width: calc(100vw - 24px);
+          user-select: none;
+        }
+        @media (prefers-color-scheme: dark) {
+          .bar {
+            background: rgba(15, 23, 42, 0.92);
+            color: #f1f5f9;
+            border-color: #334155;
+            box-shadow: 0 4px 18px rgba(0, 0, 0, 0.4);
+          }
+        }
+        .drag {
+          cursor: grab;
+          display: inline-flex;
+          align-items: center;
+          padding: 2px 3px;
+          color: #94a3b8;
+        }
+        .drag:active { cursor: grabbing; }
+        .pill {
+          all: unset;
+          cursor: pointer;
+          display: inline-flex;
+          align-items: center;
+          gap: 5px;
+          padding: 4px 8px;
+          border-radius: 999px;
+          font-size: 12px;
+          font-weight: 500;
+          background: rgba(14, 165, 233, 0.11);
+          color: #0284c7;
+          transition: background 0.15s, color 0.15s;
+          max-width: 145px;
+        }
+        .pill:hover { background: #0ea5e9; color: #fff; }
+        .pill:hover .k { background: rgba(255,255,255,0.22); color: #fff; }
+        @media (prefers-color-scheme: dark) {
+          .pill { background: rgba(56, 189, 248, 0.16); color: #38bdf8; }
+          .pill:hover { background: #0ea5e9; color: #fff; }
+        }
+        .k {
+          font-size: 10px;
+          font-weight: 700;
+          width: 15px;
+          height: 15px;
+          border-radius: 50%;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          background: rgba(14, 165, 233, 0.16);
+          flex-shrink: 0;
+        }
+        .t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .empty { font-size: 11.5px; color: #64748b; padding: 0 6px; }
+        .run-msg { font-size: 11.5px; color: #0ea5e9; font-weight: 500; padding: 0 6px; max-width: 220px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .stop {
+          all: unset;
+          cursor: pointer;
+          padding: 4px 9px;
+          border-radius: 999px;
+          background: #ef4444;
+          color: #fff;
+          font-size: 11.5px;
+          font-weight: 600;
+        }
+        .ico {
+          all: unset;
+          cursor: pointer;
+          width: 24px;
+          height: 24px;
+          border-radius: 50%;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          color: #64748b;
+          flex-shrink: 0;
+        }
+        .ico:hover { background: rgba(148, 163, 184, 0.18); color: inherit; }
+        .mini-btn {
+          all: unset;
+          cursor: pointer;
+          display: inline-flex;
+          align-items: center;
+          gap: 5px;
+          padding: 4px 9px;
+          border-radius: 999px;
+          font-size: 11.5px;
+          font-weight: 600;
+          color: #0ea5e9;
+        }
+      </style>
+      <div class="bar">
+        <span class="drag" id="fDrag" title="Kéo để di chuyển thanh nổi">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><circle cx="9" cy="6" r="2"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="9" cy="18" r="2"/><circle cx="15" cy="18" r="2"/></svg>
+        </span>
+        ${
+          floatRunning
+            ? `<span class="run-msg">${escapeHtml(floatRunText || 'Đang chạy...')}</span>
+               <button class="stop" id="fStop">Dừng</button>`
+            : floatState.collapsed
+            ? `<button class="mini-btn" id="fExpand" title="Mở rộng thanh kịch bản nhanh">HIS (${topCombos.length})</button>`
+            : `${pillsHtml}
+               <button class="ico" id="fOpenPanel" title="Mở bảng điều khiển Side Panel">
+                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M15 3v18"/></svg>
+               </button>
+               <button class="ico" id="fCollapse" title="Thu gọn thanh nổi">
+                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14"/></svg>
+               </button>`
+        }
+      </div>
+    `;
+
+    // Gắn sự kiện click nút kịch bản
+    floatShadow.querySelectorAll('.pill').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        chrome.runtime.sendMessage({ type: 'HIS_RUN_COMBO', comboId: btn.dataset.id });
+      });
+    });
+
+    floatShadow.getElementById('fStop')?.addEventListener('click', () => {
+      chrome.runtime.sendMessage({ type: 'HIS_STOP_COMBO' });
+    });
+
+    floatShadow.getElementById('fOpenPanel')?.addEventListener('click', () => {
+      chrome.runtime.sendMessage({ type: 'HIS_OPEN_SIDEPANEL' });
+    });
+
+    floatShadow.getElementById('fCollapse')?.addEventListener('click', () => {
+      floatState.collapsed = true;
+      renderFloatingBar();
+    });
+
+    floatShadow.getElementById('fExpand')?.addEventListener('click', () => {
+      floatState.collapsed = false;
+      renderFloatingBar();
+    });
+
+    // Kéo thả di chuyển thanh nổi
+    const dragHandle = floatShadow.getElementById('fDrag');
+    dragHandle?.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      const rect = floatHost.getBoundingClientRect();
+      const offsetX = e.clientX - rect.left;
+      const offsetY = e.clientY - rect.top;
+
+      const onMove = (ev) => {
+        const left = Math.max(4, Math.min(ev.clientX - offsetX, window.innerWidth - rect.width - 4));
+        const top = Math.max(4, Math.min(ev.clientY - offsetY, window.innerHeight - rect.height - 4));
+        floatHost.style.right = 'auto';
+        floatHost.style.left = `${left}px`;
+        floatHost.style.top = `${top}px`;
+      };
+
+      const onUp = () => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        const finalRect = floatHost.getBoundingClientRect();
+        try {
+          localStorage.setItem('__his_af_float_pos__', JSON.stringify({ left: finalRect.left, top: finalRect.top }));
+        } catch {}
+      };
+
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+    });
+  }
+
+  function setFloatingRunning(running, text = '') {
+    floatRunning = Boolean(running);
+    floatRunText = text;
+    if (floatState.enabled) renderFloatingBar();
+  }
+
+  async function syncFloatingBarFromStorage() {
+    if (window !== window.top) return;
+    try {
+      const data = await chrome.storage.local.get([STORAGE_KEYS.combos, STORAGE_KEYS.uiPrefs]);
+      floatState.combos = Array.isArray(data[STORAGE_KEYS.combos]) ? data[STORAGE_KEYS.combos] : [];
+      floatState.enabled = Boolean(data[STORAGE_KEYS.uiPrefs]?.floatingBar);
+      renderFloatingBar();
+    } catch {}
+  }
+
+  if (window === window.top) {
+    syncFloatingBarFromStorage();
+    chrome.storage.onChanged.addListener((changes, area) => {
+      if (area !== 'local') return;
+      if (changes[STORAGE_KEYS.combos] || changes[STORAGE_KEYS.uiPrefs]) {
+        syncFloatingBarFromStorage();
+      }
+    });
+  }
+
+  // =========================================================================
+  // 9. PHÍM TẮT ALT + 1..5 (CHẠY ĐƯỢC CẢ KHI ĐÃ ĐÓNG SIDE PANEL)
+  // =========================================================================
+
+  document.addEventListener(
+    'keydown',
+    (e) => {
+      if (isPicking || !e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      const match = /^Digit([1-5])$/.exec(e.code);
+      if (!match) return;
+
+      e.preventDefault();
+      e.stopPropagation();
+      chrome.runtime.sendMessage({ type: 'HIS_RUN_COMBO', slotIndex: Number(match[1]) - 1 });
+    },
+    true
+  );
+  // =========================================================================
+  // 10. LIVE RECORDER XUYÊN TAB (TỰ GHI THAO TÁC KHÁM, MÃ BỆNH & KÊ ĐƠN)
+  // =========================================================================
+
+  let recState = { active: false, icdMap: {}, rxMap: {} };
+
+  function matchesSelectorSafe(el, sel) {
+    if (!el || !sel) return false;
+    try {
+      const target = document.querySelector(sel);
+      if (!target) return false;
+      if (el === target || target.contains(el)) return true;
+      const s2 = getSelect2Container(target);
+      if (s2 && (el === s2 || s2.contains(el))) return true;
+      const origin = getSelect2Origin(target);
+      if (origin && el === origin) return true;
+    } catch {}
+    return false;
+  }
+
+  function isReservedRecElement(el) {
+    const reserved = [
+      recState.icdMap.benhChinh,
+      recState.icdMap.benhPhu,
+      recState.rxMap.kho,
+      recState.rxMap.thuoc,
+      recState.rxMap.soLuong,
+      recState.rxMap.lieuLan,
+      recState.rxMap.soLan,
+      recState.rxMap.soNgay,
+      recState.rxMap.lieuDung,
+      recState.rxMap.cachDung,
+      recState.rxMap.btnChon,
+      recState.rxMap.loiDan
+    ].filter(Boolean);
+    return reserved.some((sel) => matchesSelectorSafe(el, sel));
+  }
+
+  function readQuickVal(sel) {
+    if (!sel) return { value: '', label: '' };
+    let el = null;
+    try { el = document.querySelector(sel); } catch {}
+    if (!el) return { value: '', label: '' };
+    const s2 = getSelect2Container(el);
+    if (s2) {
+      const text = getSelect2Text(s2);
+      return { value: text, label: text };
+    }
+    if (el.tagName === 'SELECT') {
+      const txt = el.options[el.selectedIndex]?.text?.trim() || el.value || '';
+      return { value: txt, label: txt };
+    }
+    const v = (el.value || '').trim();
+    return { value: v, label: v };
+  }
+
+  function readIcdWithLabels(map) {
+    const res = captureDiagnosis({ map });
+    if (!res.matchedFrame) return null;
+    const labels = {};
+    [map.benhChinh, map.benhPhu].forEach((sel) => {
+      if (!sel) return;
+      const el = document.querySelector(sel);
+      if (!el) return;
+      const s2 = getSelect2Container(el);
+      const items = s2 ? getSelect2Items(s2) : [];
+      items.forEach((txt) => {
+        const code = extractIcdToken(txt);
+        if (code && txt.length > code.length) labels[code] = txt;
+      });
+    });
+    return { benhChinh: res.benhChinh, benhPhu: res.benhPhu, labels };
+  }
+
+  function sendRecEvent(event) {
+    try {
+      chrome.runtime.sendMessage({ type: 'HIS_REC_EVENT', event });
+    } catch {}
+  }
+
+  function onRecInputCommit(e) {
+    if (!recState.active || isPicking) return;
+    const raw = e.target;
+    if (!raw || raw.nodeType !== 1) return;
+    if (raw.closest('#__his_autofill_float_host__, #select2-drop') || raw.classList.contains('select2-search__field')) return;
+
+    // 1. Nếu là ô Lời dặn
+    if (matchesSelectorSafe(raw, recState.rxMap.loiDan)) {
+      const val = (raw.value || raw.innerText || '').trim();
+      if (val) sendRecEvent({ kind: 'loiDan', value: val });
+      return;
+    }
+
+    // 2. Bỏ qua các ô ICD / Kê đơn (có bộ bắt riêng)
+    if (isReservedRecElement(raw)) return;
+
+    // 3. Ghi nhận ô Biểu mẫu chuẩn
+    const info = resolveTarget(raw);
+    if (!info || ['click', 'table'].includes(info.fieldType)) return;
+    const val = String(info.currentValue || '').trim();
+    if (!val && info.fieldType !== 'checkbox') return;
+
+    const field = {
+      selector: generateSelector(info.targetEl, info.fieldType),
+      label: info.label || '',
+      type: info.fieldType,
+      value: val,
+      delayMs: 0
+    };
+    sendRecEvent({ kind: 'field', field });
+  }
+
+  function onRecClickCapture(e) {
+    if (!recState.active || isPicking) return;
+    const target = e.target;
+    if (!target || target.nodeType !== 1) return;
+
+    // 1. Khi bác sĩ bấm nút "Chọn" trên khung Kê đơn -> chụp nguyên dòng thuốc TRƯỚC khi HIS xóa trắng
+    if (recState.rxMap.btnChon && matchesSelectorSafe(target, recState.rxMap.btnChon)) {
+      const thuocInfo = readQuickVal(recState.rxMap.thuoc);
+      if (!thuocInfo.value) return;
+
+      // Ưu tiên tách mã thuốc nếu chuỗi có dạng "2024.567.246 - Tên thuốc"
+      const parts = thuocInfo.value.split(/\s+[-–]\s+/);
+      const codeCandidate = parts.length > 1 && /^[\w./-]{3,24}$/.test(parts[0].trim()) ? parts[0].trim() : thuocInfo.value;
+      const khoRaw = readQuickVal(recState.rxMap.kho).value;
+      const khoCode = khoRaw ? khoRaw.split(/\s+[-–]\s+/)[0].trim() : '';
+
+      const drug = {
+        kho: khoCode,
+        thuoc: codeCandidate,
+        tenThuoc: thuocInfo.label,
+        soLuong: readQuickVal(recState.rxMap.soLuong).value,
+        lieuLan: readQuickVal(recState.rxMap.lieuLan).value,
+        soLan: readQuickVal(recState.rxMap.soLan).value,
+        soNgay: readQuickVal(recState.rxMap.soNgay).value,
+        lieuDung: readQuickVal(recState.rxMap.lieuDung).value,
+        cachDung: readQuickVal(recState.rxMap.cachDung).value
+      };
+
+      sendRecEvent({ kind: 'drug', drug });
+      showToast(`● Đã ghi thuốc: ${drug.thuoc}`, '#ef4444');
+      return;
+    }
+
+    // 2. Khi chọn/xóa mục trong Select2 -> chờ 260ms rồi tự đồng bộ Mã bệnh (ICD10)
+    const isS2Action = target.closest(
+      '.select2-results__option, .select2-result-selectable, .select2-selection__choice__remove, .select2-selection__clear'
+    );
+    if (isS2Action && (recState.icdMap.benhChinh || recState.icdMap.benhPhu)) {
+      setTimeout(() => {
+        if (!recState.active) return;
+        const icdSnap = readIcdWithLabels(recState.icdMap);
+        if (icdSnap && (icdSnap.benhChinh || icdSnap.benhPhu)) {
+          sendRecEvent({ kind: 'icd', ...icdSnap });
+        }
+      }, 260);
+    }
+  }
+
+  function applyRecorderState(active) {
+    if (active === recState.active) return;
+    recState.active = active;
+    if (active) {
+      document.addEventListener('change', onRecInputCommit, true);
+      document.addEventListener('focusout', onRecInputCommit, true);
+      document.addEventListener('click', onRecClickCapture, true);
+    } else {
+      document.removeEventListener('change', onRecInputCommit, true);
+      document.removeEventListener('focusout', onRecInputCommit, true);
+      document.removeEventListener('click', onRecClickCapture, true);
+    }
+  }
+
+  async function syncRecorderFromStorage() {
+    try {
+      const data = await chrome.storage.local.get([
+        STORAGE_KEYS.recSession,
+        STORAGE_KEYS.icdMap,
+        STORAGE_KEYS.rxMap
+      ]);
+      recState.icdMap = data[STORAGE_KEYS.icdMap] || {};
+      recState.rxMap = data[STORAGE_KEYS.rxMap] || {};
+      applyRecorderState(Boolean(data[STORAGE_KEYS.recSession]?.active));
+    } catch {}
+  }
+
+  syncRecorderFromStorage();
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== 'local') return;
+    if (changes[STORAGE_KEYS.recSession] || changes[STORAGE_KEYS.icdMap] || changes[STORAGE_KEYS.rxMap]) {
+      syncRecorderFromStorage();
+    }
+  });
+  window.__HIS_AUTOFILL__ = {
+    version: 8,
+    showToast,
+    setFloatingRunning,
+    fill,
+    undo,
+    captureForm,
+    captureDiagnosis,
+    capturePrescription,
+    testField,
+    startPicker,
+    stopPicker,
+    fillDiagnosis,
+    fillPrescription,
+    stopPrescription
+  };
+})();

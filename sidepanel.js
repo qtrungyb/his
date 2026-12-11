@@ -1,0 +1,3352 @@
+const STORAGE_KEYS = {
+  combos: 'his_autofill_combos_v1',
+  comboConfig: 'his_autofill_combo_cfg_v1',
+  templates: 'his_autofill_templates_v1',
+  icdTemplates: 'his_autofill_icd_templates_v1',
+  icdMap: 'his_autofill_icd_map_v1',
+  rxTemplates: 'his_autofill_rx_templates_v1',
+  rxMap: 'his_autofill_rx_map_v1',
+  uiPrefs: 'his_autofill_ui_prefs_v1',
+  catalog: 'his_autofill_catalog_v1',
+  recSession: 'his_autofill_rec_session_v1'
+};
+
+const ICD_MAP_FIELDS = [
+  { key: 'benhChinh', label: 'Bệnh chính (ICD10)', required: true, type: 'select2' },
+  { key: 'benhPhu', label: 'Bệnh kèm theo (ICD10)', required: false, type: 'select2' }
+];
+
+const RX_MAP_FIELDS = [
+  { key: 'kho', label: 'Ô chọn Kho', required: false, type: 'select2' },
+  { key: 'thuoc', label: 'Ô chọn Thuốc', required: true, type: 'select2' },
+  { key: 'soLuong', label: 'Ô Nhập SL', required: false, type: 'text' },
+  { key: 'lieuLan', label: 'Ô Liều/lần', required: false, type: 'text' },
+  { key: 'soLan', label: 'Ô Số lần/ngày', required: false, type: 'text' },
+  { key: 'soNgay', label: 'Ô Số ngày', required: false, type: 'text' },
+  { key: 'lieuDung', label: 'Ô Liều dùng thuốc', required: false, type: 'text' },
+  { key: 'cachDung', label: 'Ô Cách dùng', required: false, type: 'text' },
+  { key: 'btnChon', label: 'Nút "Chọn" đẩy toa', required: true, type: 'click' },
+  { key: 'loiDan', label: 'Ô Lời dặn cuối đơn', required: false, type: 'text' },
+  { key: 'rxTable', label: 'Bảng Toa cấp (quét ngược)', required: false, type: 'table' }
+];
+
+const WIZARD_PRESETS = {
+  icd: [
+    { target: 'icd', key: 'benhChinh', label: 'Bệnh chính (ICD10)' },
+    { target: 'icd', key: 'benhPhu', label: 'Bệnh kèm theo (ICD10)' }
+  ],
+  rx: [
+    { target: 'rx', key: 'kho', label: 'Ô chọn Kho' },
+    { target: 'rx', key: 'thuoc', label: 'Ô chọn Thuốc' },
+    { target: 'rx', key: 'soLuong', label: 'Ô Nhập SL' },
+    { target: 'rx', key: 'soNgay', label: 'Ô Số ngày' },
+    { target: 'rx', key: 'btnChon', label: 'Nút "Chọn" đẩy toa' },
+    { target: 'rx', key: 'loiDan', label: 'Ô Lời dặn cuối đơn' }
+  ]
+};
+
+const TYPE_NAMES = {
+  text: 'Ô chữ',
+  select2: 'Danh sách tìm',
+  select: 'Danh sách chọn',
+  radio: 'Chọn 1',
+  checkbox: 'Tích chọn',
+  richtext: 'Văn bản dài'
+};
+
+// Bộ biểu tượng SVG chuẩn nét mảnh 1.6px đồng bộ toàn giao diện
+const ICONS = {
+  search: '<svg class="search-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>',
+  close: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>',
+  more: '<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg>',
+  chevDown: '<svg class="chev" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>',
+  eye: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>',
+  pin: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16h14v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a1 1 0 0 0 0-2H8a1 1 0 0 0 0 2h1v4.76Z"/></svg>',
+  pinSmall: '<svg class="pin-mark" width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><path d="M12 17v5M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16h14v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a1 1 0 0 0 0-2H8a1 1 0 0 0 0 2h1v4.76Z"/></svg>',
+  edit: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>',
+  plus: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
+  copy: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>',
+  trash: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/></svg>',
+  refresh: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>',
+  check: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>',
+  rec: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.5" fill="currentColor" stroke="none"/></svg>',
+  drag: '<span class="drag-handle" title="Kéo thả để đổi thứ tự"><svg width="11" height="14" viewBox="0 0 12 16" fill="currentColor"><circle cx="3.5" cy="3.5" r="1.2"/><circle cx="8.5" cy="3.5" r="1.2"/><circle cx="3.5" cy="8" r="1.2"/><circle cx="8.5" cy="8" r="1.2"/><circle cx="3.5" cy="12.5" r="1.2"/><circle cx="8.5" cy="12.5" r="1.2"/></svg></span>'
+};
+
+// Tùy chọn: quản trị có thể dán sẵn selector chuẩn của bệnh viện vào đây làm bản dự phòng khi mất mạng
+const DEFAULT_HIS_MAP = {
+  icdMap: {},
+  rxMap: {},
+  comboConfig: { rxTabBtn: '', tabDelayMs: 600 }
+};
+
+const GLOBAL_MAP_TS_KEY = 'his_af_global_map_ts_v1';
+const DEFAULT_TEMPLATES = [
+  {
+    id: 'tpl_kham_co_ban',
+    name: 'Khám toàn thân bình thường',
+    urlMatch: '',
+    fields: [
+      { selector: '#txtLyDoVaoVien', label: 'Lý do vào viện', type: 'text', value: 'Khám kiểm tra sức khỏe', delayMs: 0 },
+      { selector: '#txtToanThan', label: 'Toàn thân', type: 'text', value: 'Bệnh nhân tỉnh, tiếp xúc tốt, da niêm mạc hồng, không phù.', delayMs: 0 }
+    ]
+  }
+];
+
+const DEFAULT_ICD_TEMPLATES = [
+  {
+    id: 'icd_demo_1',
+    name: 'Tăng lipid máu + Gút + Bệnh gan',
+    benhChinh: 'E78.2',
+    benhPhu: 'M10.0, R20.2, K76.9'
+  }
+];
+
+const DEFAULT_RX_TEMPLATES = [
+  {
+    id: 'rx_mau_demo',
+    name: 'Đơn mẫu thử nghiệm',
+    defaultKho: 'KBH',
+    benhChinh: '',
+    benhPhu: '',
+    loiDan: 'Uống thuốc theo đơn, tái khám khi có dấu hiệu bất thường.',
+    drugs: [
+      { kho: 'KBH', thuoc: '2024.567.246', soLuong: '11', lieuLan: '', soLan: '', soNgay: '1', lieuDung: '', cachDung: '' }
+    ]
+  }
+];
+
+const DEFAULT_COMBOS = [
+  {
+    id: 'combo_demo_1',
+    name: 'Khám trọn gói (Mẫu thử)',
+    formId: 'tpl_kham_co_ban',
+    icdId: 'icd_demo_1',
+    rxId: 'rx_mau_demo',
+    switchTabBeforeRx: false,
+    pinned: true
+  }
+];
+
+let activeTab = 'quick';
+let activeSubTab = 'form';
+let activeSettingsTab = 'general';
+let settingsOpen = false;
+let currentRunSource = null;
+let activeComboId = null;
+let doneComboId = null;
+let doneComboTimer = null;
+let statusTintTimer = null;
+
+let combos = [];
+let comboConfig = { rxTabBtn: '', tabDelayMs: 600 };
+let templates = [];
+let icdTemplates = [];
+let icdMap = {};
+let rxTemplates = [];
+let rxMap = {};
+let uiPrefs = {
+  comboView: 'list',
+  floatingBar: false,
+  fillMode: 'skip',
+  overwriteIcdPhu: false
+};
+let catalog = { drugs: [], icds: [] };
+let syncCfg = {
+  enabled: true,
+  dbUrl: window.HisFirebaseSync.DEFAULT_DB_URL,
+  workspace: window.HisFirebaseSync.DEFAULT_WORKSPACE
+};
+
+let pushDebounceTimer = null;
+let editingComboId = null;
+let comboReturnDraft = null;
+let editingId = null;
+let editingIcdId = null;
+let editingRxId = null;
+let pickingState = null;
+let capturedCaseDraft = null;
+let currentContext = { url: '', title: '' };
+
+const $ = (id) => document.getElementById(id);
+
+function setStatus(msg, state = 'ok') {
+  if (!msg) return;
+  const bar = $('statusBar');
+  $('statusText').textContent = msg;
+  $('statusDot').className = `dot ${state === 'idle' ? '' : state}`;
+
+  bar.className = state === 'idle' ? 'show' : `${state} show`;
+  if (statusTintTimer) clearTimeout(statusTintTimer);
+  statusTintTimer = setTimeout(() => {
+    bar.classList.remove('show');
+  }, 2500);
+}
+
+function escapeHtml(s) {
+  return String(s ?? '').replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+}
+
+function escapeAttr(s) {
+  return escapeHtml(s).replace(/"/g, '&quot;');
+}
+
+const USAGE_STORAGE_KEY = 'his_af_combo_usage_v1';
+
+function getComboUsageMap() {
+  try {
+    return JSON.parse(localStorage.getItem(USAGE_STORAGE_KEY) || '{}') || {};
+  } catch {
+    return {};
+  }
+}
+
+function recordComboUsage(comboId) {
+  if (!comboId) return;
+  const map = getComboUsageMap();
+  const prev = map[comboId] || { count: 0, lastUsed: 0 };
+  map[comboId] = { count: (prev.count || 0) + 1, lastUsed: Date.now() };
+  try {
+    localStorage.setItem(USAGE_STORAGE_KEY, JSON.stringify(map));
+  } catch {}
+}
+
+function getSmartScore(comboId, usageMap, now) {
+  const u = usageMap[comboId];
+  if (!u) return 0;
+  const daysAgo = Math.max(0, (now - (u.lastUsed || 0)) / 86400000);
+  return (u.count || 1) / (1 + daysAgo * 0.5);
+}
+
+function getSortedCombos() {
+  const usageMap = getComboUsageMap();
+  const now = Date.now();
+  return [...combos].sort((a, b) => {
+    const pinDiff = Number(Boolean(b.pinned)) - Number(Boolean(a.pinned));
+    if (pinDiff !== 0) return pinDiff;
+    if (a.pinned && b.pinned) return 0;
+    return getSmartScore(b.id, usageMap, now) - getSmartScore(a.id, usageMap, now);
+  });
+}
+
+function formatClock(ts) {
+  return new Date(ts || Date.now()).toLocaleTimeString('vi-VN', {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit'
+  });
+}
+// =========================================================================
+// GIAO DIỆN CHỦ ĐỘNG (SÁNG/TỐI), MẬT ĐỘ & MODAL XÁC NHẬN
+// =========================================================================
+
+const systemDarkMq = window.matchMedia('(prefers-color-scheme: dark)');
+
+function applyDisplayPrefs() {
+  const theme = localStorage.getItem('his_af_theme') || 'auto';
+  const resolved = theme === 'auto' ? (systemDarkMq.matches ? 'dark' : 'light') : theme;
+  document.documentElement.dataset.theme = resolved;
+
+  const density = localStorage.getItem('his_af_density') || 'normal';
+  document.body.classList.toggle('is-compact', density === 'compact');
+
+  $('themeSwitch')?.querySelectorAll('button').forEach((b) => {
+    b.classList.toggle('active', b.dataset.theme === theme);
+  });
+  $('densitySwitch')?.querySelectorAll('button').forEach((b) => {
+    b.classList.toggle('active', b.dataset.density === density);
+  });
+}
+
+systemDarkMq.addEventListener('change', () => {
+  if ((localStorage.getItem('his_af_theme') || 'auto') === 'auto') applyDisplayPrefs();
+});
+
+let confirmResolver = null;
+
+function askConfirm(title, message, okText = 'Xóa') {
+  closeAllPopovers();
+  $('confirmTitle').textContent = title;
+  $('confirmMsg').textContent = message;
+  $('btnConfirmOk').textContent = okText;
+  $('confirmModal').classList.remove('hidden');
+  $('btnConfirmCancel').focus();
+
+  return new Promise((resolve) => {
+    confirmResolver = resolve;
+  });
+}
+
+function closeConfirmModal(result) {
+  if (!confirmResolver) return;
+  const resolve = confirmResolver;
+  confirmResolver = null;
+  $('confirmModal').classList.add('hidden');
+  resolve(Boolean(result));
+}
+// =========================================================================
+// COMMAND BAR TÌM KIẾM (KÍNH LÚP + CTRL K + NÚT XÓA) & KÉO-THẢ
+// =========================================================================
+
+function initClearableSearchInputs() {
+  ['comboSearchInput', 'searchInput', 'icdSearchInput', 'rxSearchInput'].forEach((id) => {
+    const input = $(id);
+    if (!input || input.parentElement?.classList.contains('search-wrap')) return;
+
+    const wrap = document.createElement('div');
+    wrap.className = 'search-wrap';
+    input.parentNode.insertBefore(wrap, input);
+
+    wrap.insertAdjacentHTML('beforeend', ICONS.search);
+    wrap.appendChild(input);
+
+    const kbd = document.createElement('kbd');
+    kbd.className = 'search-kbd';
+    kbd.textContent = 'Ctrl K';
+    wrap.appendChild(kbd);
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'search-clear hidden';
+    btn.title = 'Xóa tìm kiếm';
+    btn.innerHTML = ICONS.close;
+    wrap.appendChild(btn);
+
+    const syncUI = () => {
+      const hasText = Boolean(input.value);
+      btn.classList.toggle('hidden', !hasText);
+      kbd.classList.toggle('hidden', hasText);
+    };
+
+    input.addEventListener('input', syncUI);
+    btn.addEventListener('click', () => {
+      input.value = '';
+      syncUI();
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.focus();
+    });
+    syncUI();
+  });
+}
+
+function clearSearchInput(id) {
+  const inp = $(id);
+  if (!inp) return;
+  inp.value = '';
+  inp.dispatchEvent(new Event('input', { bubbles: true }));
+  inp.focus();
+}
+
+function focusActiveSearch() {
+  if (settingsOpen) toggleSettings(false);
+  let target = null;
+
+  if (activeTab === 'quick' && !$('quickToolbar').classList.contains('hidden')) {
+    target = $('comboSearchInput');
+  } else if (activeTab === 'manage' && !$('manageHeader').classList.contains('hidden')) {
+    if (activeSubTab === 'form') target = $('searchInput');
+    else if (activeSubTab === 'icd') target = $('icdSearchInput');
+    else if (activeSubTab === 'rx') target = $('rxSearchInput');
+  }
+
+  if (target) {
+    target.focus();
+    target.select();
+  }
+}
+
+function enableDragSort(container, itemSelector) {
+  if (!container) return;
+  let draggedItem = null;
+
+  container.addEventListener('pointerdown', (e) => {
+    const handle = e.target.closest('.drag-handle');
+    if (!handle) return;
+    const item = handle.closest(itemSelector);
+    if (item) item.draggable = true;
+  });
+
+  const resetDraggable = () => {
+    container.querySelectorAll(itemSelector).forEach((el) => {
+      el.draggable = false;
+      el.classList.remove('dragging');
+    });
+  };
+
+  container.addEventListener('pointerup', resetDraggable);
+
+  container.addEventListener('dragstart', (e) => {
+    const item = e.target.closest(itemSelector);
+    if (!item || !item.draggable) {
+      e.preventDefault();
+      return;
+    }
+    draggedItem = item;
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', '');
+    requestAnimationFrame(() => item.classList.add('dragging'));
+  });
+
+  container.addEventListener('dragover', (e) => {
+    if (!draggedItem) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+
+    const target = e.target.closest(itemSelector);
+    if (!target || target === draggedItem || target.parentElement !== container) return;
+
+    const rect = target.getBoundingClientRect();
+    const after = e.clientY > rect.top + rect.height / 2;
+    container.insertBefore(draggedItem, after ? target.nextElementSibling : target);
+  });
+
+  container.addEventListener('dragend', () => {
+    draggedItem = null;
+    resetDraggable();
+  });
+}
+
+// =========================================================================
+// POPOVER MENU DÙNG CHUNG
+// =========================================================================
+
+function closeAllPopovers() {
+  $('rowMenu').classList.add('hidden');
+  $('newComboMenu').classList.add('hidden');
+}
+
+function positionPopover(menuEl, anchorEl) {
+  menuEl.classList.remove('hidden');
+  const rect = anchorEl.getBoundingClientRect();
+  const mw = menuEl.offsetWidth || 174;
+  const mh = menuEl.offsetHeight || 130;
+
+  const left = Math.max(8, Math.min(rect.right - mw, window.innerWidth - mw - 8));
+  const top = rect.bottom + mh + 8 <= window.innerHeight ? rect.bottom + 5 : Math.max(8, rect.top - mh - 5);
+
+  menuEl.style.left = `${left}px`;
+  menuEl.style.top = `${top}px`;
+}
+
+function openRowMenu(anchorEl, actions) {
+  closeAllPopovers();
+  const menu = $('rowMenu');
+  menu.innerHTML = '';
+
+  actions.forEach((act) => {
+    if (act.sep) {
+      const sep = document.createElement('div');
+      sep.className = 'popover-sep';
+      menu.appendChild(sep);
+      return;
+    }
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    if (act.danger) btn.className = 'danger';
+    btn.innerHTML = `${act.icon || ''}<span>${escapeHtml(act.label)}</span>`;
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      closeAllPopovers();
+      act.onClick();
+    });
+    menu.appendChild(btn);
+  });
+
+  positionPopover(menu, anchorEl);
+}
+
+document.addEventListener('click', (e) => {
+  if (!e.target.closest('.popover, .act-more, #btnNewMenu')) {
+    closeAllPopovers();
+  }
+});
+
+// =========================================================================
+// ĐIỀU HƯỚNG: 2 TAB + CÀI ĐẶT 3 MỤC
+// =========================================================================
+
+function switchSettingsTab(stab) {
+  activeSettingsTab = stab;
+  $('settingsTabs').querySelectorAll('button').forEach((b) => {
+    b.classList.toggle('active', b.dataset.stab === stab);
+  });
+  $('stabGeneral').classList.toggle('hidden', stab !== 'general');
+  $('stabHis').classList.toggle('hidden', stab !== 'his');
+  $('stabData').classList.toggle('hidden', stab !== 'data');
+}
+
+function toggleSettings(forceState = null, targetSection = null) {
+  closeAllPopovers();
+  settingsOpen = forceState !== null ? Boolean(forceState) : !settingsOpen;
+
+  $('btnOpenSettings').classList.toggle('active', settingsOpen);
+  $('settingsView').classList.toggle('hidden', !settingsOpen);
+  $('mainTabs').classList.toggle('hidden', settingsOpen);
+  $('headerBrandTitle').classList.toggle('hidden', !settingsOpen);
+  $('tabQuick').classList.toggle('hidden', settingsOpen || activeTab !== 'quick');
+  $('tabManage').classList.toggle('hidden', settingsOpen || activeTab !== 'manage');
+
+  if (settingsOpen && targetSection) {
+    if (['his', 'secHisIcd', 'secHisRx', 'secHisTab'].includes(targetSection)) switchSettingsTab('his');
+    else if (targetSection === 'data') switchSettingsTab('data');
+    else if (targetSection === 'general') switchSettingsTab('general');
+  }
+}
+
+function applyLockMode() {
+  const locked = localStorage.getItem('his_af_locked') === '1';
+  document.body.classList.toggle('is-locked', locked);
+  if ($('chkReadOnly')) $('chkReadOnly').checked = locked;
+
+  if (locked && activeTab !== 'quick') {
+    activeTab = 'quick';
+    $('mainTabs').querySelectorAll('button').forEach((b) => {
+      b.classList.toggle('active', b.dataset.tab === 'quick');
+    });
+    if (!settingsOpen) {
+      $('tabQuick').classList.remove('hidden');
+      $('tabManage').classList.add('hidden');
+    }
+  }
+}
+
+function switchTab(tab) {
+  if (pickingState) stopPicking(true);
+  closeAllPopovers();
+  comboReturnDraft = null;
+  activeTab = tab;
+  if (settingsOpen) toggleSettings(false);
+
+  $('mainTabs').querySelectorAll('button').forEach((b) => {
+    b.classList.toggle('active', b.dataset.tab === tab);
+  });
+
+  $('tabQuick').classList.toggle('hidden', tab !== 'quick');
+  $('tabManage').classList.toggle('hidden', tab !== 'manage');
+}
+
+function switchSubTab(sub) {
+  if (pickingState) stopPicking(true);
+  closeAllPopovers();
+  activeSubTab = sub;
+
+  $('subTabs').querySelectorAll('button').forEach((b) => {
+    b.classList.toggle('active', b.dataset.sub === sub);
+  });
+
+  $('formBar').classList.toggle('hidden', sub !== 'form');
+  $('icdBar').classList.toggle('hidden', sub !== 'icd');
+  $('rxBar').classList.toggle('hidden', sub !== 'rx');
+
+  $('subForm').classList.toggle('hidden', sub !== 'form');
+  $('subIcd').classList.toggle('hidden', sub !== 'icd');
+  $('subRx').classList.toggle('hidden', sub !== 'rx');
+}
+
+function setRunBanner(active, text = '', source = null) {
+  currentRunSource = active ? source : null;
+  $('runBanner').classList.toggle('hidden', !active);
+  if (text) $('runBannerText').textContent = text;
+}
+
+// =========================================================================
+// ĐỒNG BỘ FIREBASE REALTIME DATABASE
+// =========================================================================
+function getGlobalMapEndpoint(cfg = syncCfg) {
+  const base = String(cfg?.dbUrl || window.HisFirebaseSync.DEFAULT_DB_URL || '')
+    .trim()
+    .replace(/\/+$/, '');
+  return base ? `${base}/his_global_map.json` : '';
+}
+
+function hasAnyHisMapping(icd = {}, rx = {}, cfg = {}) {
+  return Boolean(
+    Object.values(icd || {}).some((v) => String(v || '').trim()) ||
+    Object.values(rx || {}).some((v) => String(v || '').trim()) ||
+    String(cfg?.rxTabBtn || '').trim()
+  );
+}
+
+function isHisCoreReady(icd = icdMap, rx = rxMap) {
+  return Boolean(icd?.benhChinh?.trim() && rx?.thuoc?.trim() && rx?.btnChon?.trim());
+}
+
+function updateGlobalMapUI(state, text) {
+  const dot = $('globalMapDot');
+  const status = $('globalMapStatus');
+  if (dot) dot.className = `dot ${state === 'idle' ? '' : state}`;
+  if (status && text) status.textContent = text;
+}
+
+async function applyGlobalMapData(remoteMap) {
+  if (!remoteMap || typeof remoteMap !== 'object') return false;
+
+  icdMap = remoteMap.icdMap && typeof remoteMap.icdMap === 'object' ? { ...remoteMap.icdMap } : {};
+  rxMap = remoteMap.rxMap && typeof remoteMap.rxMap === 'object' ? { ...remoteMap.rxMap } : {};
+  comboConfig = {
+    rxTabBtn: '',
+    tabDelayMs: 600,
+    ...(remoteMap.comboConfig && typeof remoteMap.comboConfig === 'object' ? remoteMap.comboConfig : {})
+  };
+
+  await chrome.storage.local.set({
+    [STORAGE_KEYS.icdMap]: icdMap,
+    [STORAGE_KEYS.rxMap]: rxMap,
+    [STORAGE_KEYS.comboConfig]: comboConfig
+  });
+
+  if (remoteMap.updatedAt) {
+    localStorage.setItem(GLOBAL_MAP_TS_KEY, String(remoteMap.updatedAt));
+  }
+
+  renderHisMappings();
+  return true;
+}
+
+async function pullGlobalMap({ force = false, showFeedback = false } = {}) {
+  const url = getGlobalMapEndpoint(syncCfg);
+  if (!url) {
+    updateGlobalMapUI('warn', 'Chưa có địa chỉ Firebase URL');
+    return false;
+  }
+
+  updateGlobalMapUI('warn', 'Đang kiểm tra bản chuẩn toàn viện...');
+  try {
+    const resp = await fetch(url, { cache: 'no-store' });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const data = await resp.json();
+
+    if (!data || !hasAnyHisMapping(data.icdMap, data.rxMap, data.comboConfig)) {
+      updateGlobalMapUI(
+        'idle',
+        hasAnyHisMapping(icdMap, rxMap, comboConfig)
+          ? 'Chưa có bản chung — bấm "Đặt làm chuẩn chung" để chia sẻ'
+          : 'Chưa có bản chuẩn toàn viện trên mây'
+      );
+      if (showFeedback) setStatus('Chưa có bản nối HIS chung nào trên Firebase.', 'warn');
+      return false;
+    }
+
+    const localTs = Number(localStorage.getItem(GLOBAL_MAP_TS_KEY) || 0);
+    const remoteTs = Number(data.updatedAt || 0);
+    const shouldApply =
+      force ||
+      !isHisCoreReady(icdMap, rxMap) ||
+      (remoteTs > 0 && remoteTs > localTs);
+
+    if (shouldApply) {
+      await applyGlobalMapData(data);
+      updateGlobalMapUI('ok', `Đã áp dụng bản chuẩn (${formatClock(remoteTs || Date.now())})`);
+      if (showFeedback) setStatus('Đã tải và áp dụng bản nối HIS chuẩn toàn viện.', 'ok');
+      return true;
+    }
+
+    updateGlobalMapUI('ok', `Đang dùng bản chuẩn mới nhất (${formatClock(remoteTs || localTs)})`);
+    if (showFeedback) setStatus('Máy này đang dùng bản chuẩn mới nhất.', 'ok');
+    return false;
+  } catch (err) {
+    updateGlobalMapUI('err', 'Không tải được bản chuẩn (kiểm tra mạng)');
+    if (showFeedback) setStatus(err.message || 'Lỗi tải bản nối HIS chung.', 'err');
+    return false;
+  }
+}
+
+async function pushGlobalMap() {
+  if (!hasAnyHisMapping(icdMap, rxMap, comboConfig)) {
+    return setStatus('Chưa có ô HIS nào được nối để đặt làm chuẩn chung.', 'warn');
+  }
+
+  const ok = await askConfirm(
+    'Đặt làm chuẩn toàn viện',
+    'Chia sẻ toàn bộ cấu hình nối ô HIS hiện tại làm chuẩn dùng chung cho tất cả máy trạm và mọi Mã nhóm?',
+    'Đặt làm chuẩn'
+  );
+  if (!ok) return;
+
+  const url = getGlobalMapEndpoint(syncCfg);
+  if (!url) return setStatus('Thiếu Firebase Database URL.', 'err');
+
+  updateGlobalMapUI('warn', 'Đang lưu bản chuẩn toàn viện...');
+  try {
+    const updatedAt = Date.now();
+    const payload = {
+      icdMap,
+      rxMap,
+      comboConfig,
+      updatedAt,
+      sourceWorkspace: syncCfg.workspace || 'chung'
+    };
+
+    const resp = await fetch(url, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+
+    localStorage.setItem(GLOBAL_MAP_TS_KEY, String(updatedAt));
+    updateGlobalMapUI('ok', `Đã cập nhật chuẩn chung lúc ${formatClock(updatedAt)}`);
+    setStatus('Đã đặt cấu hình nối HIS hiện tại làm chuẩn toàn viện.', 'ok');
+  } catch (err) {
+    updateGlobalMapUI('err', 'Lỗi đẩy bản chuẩn lên Firebase');
+    setStatus(err.message || 'Không thể lưu bản nối HIS chung.', 'err');
+  }
+}
+function buildCloudPayload() {
+  return {
+    combos,
+    comboConfig,
+    templates,
+    icdTemplates,
+    icdMap,
+    rxTemplates,
+    rxMap,
+    uiPrefs,
+    catalog
+  };
+}
+
+function updateSyncIndicator(state, detail = '') {
+  const dot = $('headerSyncDot');
+  const label = $('headerSyncText');
+  const info = $('syncInfoText');
+
+  if (state === 'connected') {
+    dot.className = 'dot ok';
+    label.textContent = syncCfg.workspace;
+    info.textContent = detail || `Đang đồng bộ nhóm "${syncCfg.workspace}"`;
+  } else if (state === 'syncing' || state === 'connecting') {
+    dot.className = 'dot warn';
+    label.textContent = 'Đang nối...';
+    info.textContent = detail || 'Đang kết nối Firebase...';
+  } else if (state === 'error') {
+    dot.className = 'dot err';
+    label.textContent = 'Lỗi mạng';
+    info.textContent = detail || 'Mất kết nối Firebase (đang thử lại)';
+  } else {
+    dot.className = 'dot';
+    label.textContent = 'Cục bộ';
+    info.textContent = detail || 'Đang lưu cục bộ trên máy này';
+  }
+}
+
+function renderAllViews() {
+  applyUiPrefs();
+  renderHisMappings();
+  renderComboList();
+  renderList();
+  renderIcdList();
+  renderRxList();
+  renderCatalogDatalists();
+}
+
+async function applyRemoteState(remote, showToastStatus = false) {
+  if (!remote) return;
+
+  combos = remote.combos;
+  templates = remote.templates;
+  icdTemplates = remote.icdTemplates;
+  rxTemplates = remote.rxTemplates;
+  uiPrefs = remote.uiPrefs;
+  catalog = remote.catalog || { drugs: [], icds: [] };
+
+  // Chỉ mượn kết nối cũ từ workspace nếu máy chưa có bản chuẩn toàn viện/cục bộ
+  if (!hasAnyHisMapping(icdMap, rxMap, comboConfig) && hasAnyHisMapping(remote.icdMap, remote.rxMap, remote.comboConfig)) {
+    icdMap = remote.icdMap || {};
+    rxMap = remote.rxMap || {};
+    comboConfig = { rxTabBtn: '', tabDelayMs: 600, ...(remote.comboConfig || {}) };
+  }
+
+  await chrome.storage.local.set({
+    [STORAGE_KEYS.combos]: combos,
+    [STORAGE_KEYS.comboConfig]: comboConfig,
+    [STORAGE_KEYS.templates]: templates,
+    [STORAGE_KEYS.icdTemplates]: icdTemplates,
+    [STORAGE_KEYS.icdMap]: icdMap,
+    [STORAGE_KEYS.rxTemplates]: rxTemplates,
+    [STORAGE_KEYS.rxMap]: rxMap,
+    [STORAGE_KEYS.uiPrefs]: uiPrefs,
+    [STORAGE_KEYS.catalog]: catalog
+  });
+
+  renderAllViews();
+  updateSyncIndicator('connected', `Đã nhận cập nhật lúc ${formatClock(remote._meta?.updatedAt)}`);
+  if (showToastStatus) setStatus(`Đã đồng bộ mới nhất từ Firebase (${syncCfg.workspace}).`, 'ok');
+}
+
+async function pushToCloudNow(showFeedback = false) {
+  if (!syncCfg.enabled && !showFeedback) return;
+  updateSyncIndicator('syncing', 'Đang lưu lên Firebase...');
+  try {
+    const meta = await window.HisFirebaseSync.push(buildCloudPayload(), syncCfg);
+    updateSyncIndicator('connected', `Đã lưu lên mây lúc ${formatClock(meta.updatedAt)}`);
+    if (showFeedback) setStatus(`Đã đẩy dữ liệu lên Firebase (${syncCfg.workspace}).`, 'ok');
+  } catch (err) {
+    updateSyncIndicator('error', err.message || 'Không đẩy được lên Firebase');
+    if (showFeedback) setStatus(err.message || 'Lỗi khi đẩy dữ liệu lên Firebase.', 'err');
+  }
+}
+
+function scheduleCloudPush() {
+  if (!syncCfg.enabled) return;
+  if (pushDebounceTimer) clearTimeout(pushDebounceTimer);
+  pushDebounceTimer = setTimeout(() => {
+    pushDebounceTimer = null;
+    pushToCloudNow(false);
+  }, 400);
+}
+
+async function initRealtimeSync() {
+  window.HisFirebaseSync.unsubscribe();
+  $('chkSyncEnabled').checked = Boolean(syncCfg.enabled);
+  $('syncWorkspace').value = syncCfg.workspace;
+  $('syncDbUrl').value = syncCfg.dbUrl;
+
+  if (!syncCfg.enabled) {
+    updateSyncIndicator('off');
+    return;
+  }
+
+  updateSyncIndicator('connecting', 'Đang tải dữ liệu từ Firebase...');
+  // Luôn kéo bản nối HIS chuẩn toàn viện trước (độc lập với Mã nhóm)
+  await pullGlobalMap({ force: false, showFeedback: false });
+
+  try {
+    const remote = await window.HisFirebaseSync.pull(syncCfg);
+    if (remote) await applyRemoteState(remote, false);
+    else await pushToCloudNow(false);
+
+    window.HisFirebaseSync.subscribe(
+      syncCfg,
+      (incoming) => applyRemoteState(incoming, true),
+      (state) => updateSyncIndicator(state)
+    );
+  } catch (err) {
+    updateSyncIndicator('error', err.message || 'Lỗi kết nối Firebase');
+  }
+}
+
+// =========================================================================
+// LƯU TRỮ CỤC BỘ & NGỮ CẢNH TRANG
+// =========================================================================
+
+async function loadAllData() {
+  const data = await chrome.storage.local.get(Object.values(STORAGE_KEYS));
+
+  templates =
+    Array.isArray(data[STORAGE_KEYS.templates]) && data[STORAGE_KEYS.templates].length
+      ? data[STORAGE_KEYS.templates]
+      : DEFAULT_TEMPLATES;
+
+  icdTemplates = Array.isArray(data[STORAGE_KEYS.icdTemplates])
+    ? data[STORAGE_KEYS.icdTemplates]
+    : DEFAULT_ICD_TEMPLATES;
+
+  icdMap =
+    data[STORAGE_KEYS.icdMap] && typeof data[STORAGE_KEYS.icdMap] === 'object' && Object.keys(data[STORAGE_KEYS.icdMap]).length
+      ? data[STORAGE_KEYS.icdMap]
+      : { ...DEFAULT_HIS_MAP.icdMap };
+
+  rxTemplates = Array.isArray(data[STORAGE_KEYS.rxTemplates])
+    ? data[STORAGE_KEYS.rxTemplates]
+    : DEFAULT_RX_TEMPLATES;
+
+  rxMap =
+    data[STORAGE_KEYS.rxMap] && typeof data[STORAGE_KEYS.rxMap] === 'object' && Object.keys(data[STORAGE_KEYS.rxMap]).length
+      ? data[STORAGE_KEYS.rxMap]
+      : { ...DEFAULT_HIS_MAP.rxMap };
+
+  combos = Array.isArray(data[STORAGE_KEYS.combos]) ? data[STORAGE_KEYS.combos] : DEFAULT_COMBOS;
+
+  comboConfig =
+    data[STORAGE_KEYS.comboConfig] && typeof data[STORAGE_KEYS.comboConfig] === 'object'
+      ? { ...DEFAULT_HIS_MAP.comboConfig, ...data[STORAGE_KEYS.comboConfig] }
+      : { ...DEFAULT_HIS_MAP.comboConfig };
+
+  if (data[STORAGE_KEYS.uiPrefs] && typeof data[STORAGE_KEYS.uiPrefs] === 'object') {
+    uiPrefs = { ...uiPrefs, ...data[STORAGE_KEYS.uiPrefs] };
+  }
+
+  if (data[STORAGE_KEYS.catalog] && typeof data[STORAGE_KEYS.catalog] === 'object') {
+    catalog = {
+      drugs: Array.isArray(data[STORAGE_KEYS.catalog].drugs) ? data[STORAGE_KEYS.catalog].drugs : [],
+      icds: Array.isArray(data[STORAGE_KEYS.catalog].icds) ? data[STORAGE_KEYS.catalog].icds : []
+    };
+  }
+
+  await refreshCurrentContext();
+  renderAllViews();
+
+  syncCfg = await window.HisFirebaseSync.getSyncConfig();
+  await initRealtimeSync();
+  await syncRecBannerFromStorage();
+}
+
+function applyUiPrefs() {
+  $('chkFloatBar').checked = Boolean(uiPrefs.floatingBar);
+  $('modeSwitch').querySelectorAll('button').forEach((b) => {
+    b.classList.toggle('active', b.dataset.mode === uiPrefs.fillMode);
+  });
+  $('chkOverwriteIcdPhu').checked = Boolean(uiPrefs.overwriteIcdPhu);
+  applyLockMode();
+}
+
+async function saveUiPrefs() {
+  await chrome.storage.local.set({ [STORAGE_KEYS.uiPrefs]: uiPrefs });
+  applyUiPrefs();
+  scheduleCloudPush();
+}
+
+async function saveCombos() {
+  await chrome.storage.local.set({ [STORAGE_KEYS.combos]: combos });
+  renderComboList();
+  scheduleCloudPush();
+}
+
+async function saveComboConfig() {
+  await chrome.storage.local.set({ [STORAGE_KEYS.comboConfig]: comboConfig });
+  renderHisMappings();
+  updateGlobalMapUI('warn', 'Có thay đổi cục bộ — bấm "Đặt làm chuẩn chung" nếu muốn chia sẻ');
+}
+
+async function saveTemplates() {
+  await chrome.storage.local.set({ [STORAGE_KEYS.templates]: templates });
+  renderList();
+  renderComboList();
+  scheduleCloudPush();
+}
+
+async function saveIcdTemplates() {
+  await chrome.storage.local.set({ [STORAGE_KEYS.icdTemplates]: icdTemplates });
+  renderIcdList();
+  renderComboList();
+  scheduleCloudPush();
+}
+
+async function saveIcdMap() {
+  await chrome.storage.local.set({ [STORAGE_KEYS.icdMap]: icdMap });
+  renderHisMappings();
+  updateGlobalMapUI('warn', 'Có thay đổi cục bộ — bấm "Đặt làm chuẩn chung" nếu muốn chia sẻ');
+}
+
+async function saveRxTemplates() {
+  await chrome.storage.local.set({ [STORAGE_KEYS.rxTemplates]: rxTemplates });
+  renderRxList();
+  renderComboList();
+  scheduleCloudPush();
+}
+
+async function saveRxMap() {
+  await chrome.storage.local.set({ [STORAGE_KEYS.rxMap]: rxMap });
+  renderHisMappings();
+  updateGlobalMapUI('warn', 'Có thay đổi cục bộ — bấm "Đặt làm chuẩn chung" nếu muốn chia sẻ');
+}
+
+async function refreshCurrentContext() {
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    currentContext = {
+      url: (tab?.url || '').toLowerCase(),
+      title: (tab?.title || '').toLowerCase()
+    };
+  } catch {
+    currentContext = { url: '', title: '' };
+  }
+}
+
+function isContextMatch(tpl) {
+  const raw = (tpl.urlMatch || '').trim();
+  if (!raw) return false;
+  return raw
+    .split(',')
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean)
+    .some((tok) => currentContext.url.includes(tok) || currentContext.title.includes(tok));
+}
+
+function extractUrlHint(url) {
+  try {
+    const u = new URL(url);
+    const pathPart = u.pathname && u.pathname !== '/' ? u.pathname : '';
+    const hashPart = u.hash && u.hash.length > 1 ? u.hash.split('?')[0] : '';
+    return `${pathPart}${hashPart}` || u.hostname;
+  } catch {
+    return '';
+  }
+}
+
+chrome.tabs.onActivated.addListener(async () => {
+  await refreshCurrentContext();
+  renderList();
+});
+
+chrome.tabs.onUpdated.addListener(async (_tabId, info, tab) => {
+  if (tab.active && (info.url || info.title || info.status === 'complete')) {
+    await refreshCurrentContext();
+    renderList();
+  }
+});
+
+// =========================================================================
+// GIAO TIẾP CONTENT SCRIPT (VERSION 8)
+// =========================================================================
+
+async function executeInAllFrames(action, payload = {}) {
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (!tab?.id || /^(chrome|edge|about):/.test(tab.url || '')) {
+    throw new Error('Hãy mở tab hệ thống HIS trước khi thực hiện.');
+  }
+
+  const checkRes = await chrome.scripting.executeScript({
+    target: { tabId: tab.id, allFrames: true },
+    func: () => window.__HIS_AUTOFILL__?.version === 8
+  });
+
+  if (checkRes.some((r) => !r.result)) {
+    await chrome.scripting.executeScript({
+      target: { tabId: tab.id, allFrames: true },
+      files: ['content.js']
+    });
+  }
+
+  const results = await chrome.scripting.executeScript({
+    target: { tabId: tab.id, allFrames: true },
+    func: (act, data) => window.__HIS_AUTOFILL__?.[act]?.(data),
+    args: [action, payload]
+  });
+
+  return results.map((r) => r.result).filter(Boolean);
+}
+
+// =========================================================================
+// CLICK-TO-PICK (ĐƠN, LIÊN HOÀN, NỐI NHANH) & PHÍM TẮT
+// =========================================================================
+
+async function stopPicking(silent = false) {
+  const wasMulti = Boolean(pickingState?.multi);
+  const wasWizard = pickingState?.kind === 'wizard';
+  const pickedCount = pickingState?.count || 0;
+  pickingState = null;
+  $('pickerBanner').classList.add('hidden');
+  $('btnSkipPick').classList.add('hidden');
+  $('btnCancelPick').textContent = 'Hủy';
+  try {
+    await executeInAllFrames('stopPicker');
+  } catch {}
+  if (!silent) {
+    setStatus(
+      wasWizard
+        ? `Đã kết thúc nối nhanh (${pickedCount} ô đã nối).`
+        : wasMulti
+        ? `Đã hoàn tất chấm liên hoàn (${pickedCount} ô mới).`
+        : 'Đã hủy chọn ô.',
+      (wasMulti || wasWizard) && pickedCount > 0 ? 'ok' : 'idle'
+    );
+  }
+}
+
+async function startPickTarget(nextState, targetName) {
+  if (pickingState?.id && pickingState.id === nextState.id) {
+    await stopPicking();
+    return;
+  }
+
+  try {
+    const isMulti = Boolean(nextState.multi);
+    const isWizard = nextState.kind === 'wizard';
+    await executeInAllFrames('startPicker', { multi: isMulti });
+    pickingState = nextState;
+    $('btnSkipPick').classList.toggle('hidden', !isWizard);
+    $('btnCancelPick').textContent = isMulti ? 'Xong' : 'Hủy';
+
+    if (isWizard) {
+      const step = nextState.steps[nextState.stepIndex];
+      $('pickerBannerText').textContent = `Bước ${nextState.stepIndex + 1}/${nextState.steps.length}: Bấm "${step.label}"`;
+      setStatus(`Bấm trực tiếp vào "${step.label}" trên HIS (hoặc bấm Bỏ qua).`, 'idle');
+    } else {
+      $('pickerBannerText').textContent = isMulti
+        ? 'Chấm liên hoàn: Click lần lượt các ô trên HIS (Esc để xong)'
+        : `Đang chọn "${targetName}" — Bấm vào vị trí đó trên HIS`;
+      setStatus(
+        isMulti ? 'Bấm lần lượt các ô trên HIS, xong nhấn Esc.' : `Bấm trực tiếp vào ${targetName} trên HIS...`,
+        'idle'
+      );
+    }
+
+    $('pickerBanner').classList.remove('hidden');
+  } catch (err) {
+    pickingState = null;
+    $('pickerBanner').classList.add('hidden');
+    $('btnSkipPick').classList.add('hidden');
+    setStatus(err.message || 'Không thể bật chế độ chọn ô.', 'err');
+  }
+}
+
+function startGuidedSetup(groupKey) {
+  const steps = WIZARD_PRESETS[groupKey];
+  if (!steps?.length) return;
+  startPickTarget(
+    { id: `wizard_${groupKey}`, kind: 'wizard', multi: true, steps, stepIndex: 0, count: 0 },
+    steps[0].label
+  );
+}
+
+function advanceWizardStep(skipped = false) {
+  if (pickingState?.kind !== 'wizard') return;
+  pickingState.stepIndex += 1;
+
+  if (pickingState.stepIndex >= pickingState.steps.length) {
+    const totalDone = pickingState.count || 0;
+    stopPicking(true);
+    setStatus(`Hoàn tất nối nhanh (${totalDone}/${pickingState.steps.length} ô).`, 'ok');
+    return;
+  }
+
+  const next = pickingState.steps[pickingState.stepIndex];
+  $('pickerBannerText').textContent = `Bước ${pickingState.stepIndex + 1}/${pickingState.steps.length}: Bấm "${next.label}"`;
+  setStatus(`${skipped ? 'Đã bỏ qua.' : 'Đã nối ✓'} Tiếp theo: bấm "${next.label}".`, skipped ? 'idle' : 'ok');
+}
+
+async function testFieldGeneric(field) {
+  if (!field.selector && !field.label) {
+    return setStatus('Mục này chưa được kết nối với HIS.', 'warn');
+  }
+  try {
+    const results = await executeInAllFrames('testField', field);
+    const hit = results.find((r) => r.found);
+    if (!hit) setStatus('Không tìm thấy phần tử này trên màn hình HIS đang mở.', 'err');
+    else if (hit.via === 'selector') setStatus('Đã tìm thấy và đánh dấu trên HIS.', 'ok');
+    else setStatus('Đã tìm thấy trên HIS theo tên nhãn.', 'warn');
+  } catch (err) {
+    setStatus(err.message || 'Lỗi kiểm tra ô.', 'err');
+  }
+}
+
+document.addEventListener('keydown', (e) => {
+  if (confirmResolver) {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      closeConfirmModal(false);
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      closeConfirmModal(true);
+    }
+    return;
+  }
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k') {
+    e.preventDefault();
+    focusActiveSearch();
+    return;
+  }
+  if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+  const match = /^Digit([1-5])$/.exec(e.code);
+  if (!match) return;
+  e.preventDefault();
+  const idx = Number(match[1]) - 1;
+  const targetCombo = getSortedCombos()[idx];
+  if (targetCombo) {
+    activeComboId = targetCombo.id;
+    recordComboUsage(targetCombo.id);
+    renderComboList();
+    chrome.runtime.sendMessage({ type: 'HIS_RUN_COMBO', comboId: targetCombo.id });
+  } else {
+    chrome.runtime.sendMessage({ type: 'HIS_RUN_COMBO', slotIndex: idx });
+  }
+});
+
+chrome.runtime.onMessage.addListener((msg) => {
+  if (msg?.type === 'HIS_COMBO_STATUS') {
+    setRunBanner(Boolean(msg.running), msg.msg || 'Đang chạy kịch bản...', 'combo');
+    if (msg.msg) setStatus(msg.msg, msg.state || 'idle');
+
+    if (msg.running && msg.comboId && activeComboId !== msg.comboId) {
+      activeComboId = msg.comboId;
+      recordComboUsage(msg.comboId);
+      renderComboList();
+    } else if (!msg.running && (activeComboId || msg.comboId)) {
+      const finishedId = activeComboId || msg.comboId;
+      activeComboId = null;
+      if (msg.state === 'ok') {
+        doneComboId = finishedId;
+        if (doneComboTimer) clearTimeout(doneComboTimer);
+        doneComboTimer = setTimeout(() => {
+          doneComboId = null;
+          renderComboList();
+        }, 1800);
+      }
+      renderComboList();
+    }
+    return;
+  }
+
+  if (msg?.type === 'HIS_PICKER_RESULT' && pickingState) {
+    const { selector, tableSelector, label, fieldType, currentValue } = msg.data || {};
+    const state = pickingState;
+
+    if (state.kind === 'fieldRow') {
+      const { row } = state;
+      row.querySelector('.f-selector').value = selector || '';
+      if (fieldType && !['click', 'table'].includes(fieldType)) row.querySelector('.f-type').value = fieldType;
+      if (label && !row.querySelector('.f-label').value.trim()) row.querySelector('.f-label').value = label;
+      const valInput = row.querySelector('.f-value');
+      if (!valInput.value.trim() && currentValue) valInput.value = currentValue;
+      updateFieldRowMeta(row);
+      stopPicking(true);
+      setStatus(`Đã nối ô "${row.querySelector('.f-label').value || 'Mục mới'}".`, 'ok');
+    } else if (state.kind === 'icdMap') {
+      icdMap[state.key] = selector || '';
+      saveIcdMap();
+      stopPicking(true);
+      setStatus(`Đã nối "${state.fieldLabel}".`, 'ok');
+    } else if (state.kind === 'rxMap') {
+      rxMap[state.key] = state.key === 'rxTable' ? tableSelector || selector || '' : selector || '';
+      saveRxMap();
+      stopPicking(true);
+      setStatus(`Đã nối "${state.fieldLabel}".`, 'ok');
+    } else if (state.kind === 'comboTabBtn') {
+      comboConfig.rxTabBtn = selector || '';
+      saveComboConfig();
+      stopPicking(true);
+      setStatus('Đã nối nút chuyển sang tab Kê đơn.', 'ok');
+    } else if (state.kind === 'multiField') {
+      if (['click', 'table'].includes(fieldType)) {
+        setStatus('Bỏ qua nút/bảng — hãy bấm vào ô nhập liệu trên HIS.', 'warn');
+        return;
+      }
+
+      const rows = Array.from($('fieldsContainer').querySelectorAll('.field-item'));
+      const duplicate = rows.find((r) => r.querySelector('.f-selector').value.trim() === selector);
+      if (duplicate) {
+        duplicate.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        setStatus(`Ô "${label || selector}" đã có sẵn trong mẫu.`, 'warn');
+        return;
+      }
+
+      const emptyFirst =
+        rows.length === 1 &&
+        !rows[0].querySelector('.f-selector').value.trim() &&
+        !rows[0].querySelector('.f-label').value.trim() &&
+        !rows[0].querySelector('.f-value').value.trim()
+          ? rows[0]
+          : null;
+
+      if (emptyFirst) {
+        emptyFirst.querySelector('.f-selector').value = selector || '';
+        emptyFirst.querySelector('.f-label').value = label || '';
+        emptyFirst.querySelector('.f-type').value = fieldType || 'text';
+        emptyFirst.querySelector('.f-value').value = currentValue || '';
+        updateFieldRowMeta(emptyFirst);
+      } else {
+        addFieldRow({
+          selector: selector || '',
+          label: label || '',
+          type: fieldType || 'text',
+          value: currentValue || '',
+          delayMs: 0
+        });
+      }
+
+      state.count = (state.count || 0) + 1;
+      $('pickerBannerText').textContent = `Chấm liên hoàn: đã thêm ${state.count} ô (Esc hoặc bấm Xong)`;
+      $('fieldsContainer').lastElementChild?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      setStatus(`Đã thêm [#${state.count}] ${label || selector}`, 'ok');
+    } else if (state.kind === 'wizard') {
+      const step = state.steps[state.stepIndex];
+      if (!step) return;
+      if (step.target === 'icd') {
+        icdMap[step.key] = selector || '';
+        saveIcdMap();
+      } else {
+        rxMap[step.key] = step.key === 'rxTable' ? tableSelector || selector || '' : selector || '';
+        saveRxMap();
+      }
+      state.count = (state.count || 0) + 1;
+      advanceWizardStep(false);
+    }
+  } else if (msg?.type === 'HIS_PICKER_CANCEL') {
+    stopPicking();
+  }
+});
+
+// =========================================================================
+// SỔ TAY THUỐC & ICD TỰ HỌC
+// =========================================================================
+
+async function saveCatalog() {
+  await chrome.storage.local.set({ [STORAGE_KEYS.catalog]: catalog });
+  renderCatalogDatalists();
+  scheduleCloudPush();
+}
+
+function learnDrugs(drugList = []) {
+  let changed = false;
+  drugList.forEach((d) => {
+    const code = String(d?.thuoc || '').trim();
+    if (!code) return;
+    const key = code.toLowerCase();
+    const idx = catalog.drugs.findIndex((x) => String(x.thuoc || '').toLowerCase() === key);
+    const prev = idx >= 0 ? catalog.drugs[idx] : {};
+    const entry = {
+      thuoc: code,
+      tenThuoc: d.tenThuoc || prev.tenThuoc || '',
+      kho: d.kho || prev.kho || '',
+      soLuong: d.soLuong || prev.soLuong || '',
+      lieuLan: d.lieuLan || prev.lieuLan || '',
+      soLan: d.soLan || prev.soLan || '',
+      soNgay: d.soNgay || prev.soNgay || '',
+      lieuDung: d.lieuDung || prev.lieuDung || '',
+      cachDung: d.cachDung || prev.cachDung || ''
+    };
+    if (idx >= 0) catalog.drugs[idx] = entry;
+    else catalog.drugs.unshift(entry);
+    changed = true;
+  });
+  if (changed) {
+    catalog.drugs = catalog.drugs.slice(0, 400);
+    saveCatalog();
+  }
+}
+
+function learnIcds(benhChinh = '', benhPhu = '', labelsMap = {}) {
+  const rawCodes = [benhChinh, ...String(benhPhu || '').split(/[;,\n]+/)]
+    .map((s) => String(s || '').trim())
+    .filter(Boolean);
+  if (!rawCodes.length) return;
+
+  let changed = false;
+  rawCodes.forEach((code) => {
+    const key = code.toUpperCase();
+    const idx = catalog.icds.findIndex((x) => String(x.code || '').toUpperCase() === key);
+    const name = labelsMap[key] || labelsMap[code] || (idx >= 0 ? catalog.icds[idx].name : '') || '';
+    if (idx >= 0) {
+      if (name && !catalog.icds[idx].name) {
+        catalog.icds[idx].name = name;
+        changed = true;
+      }
+    } else {
+      catalog.icds.unshift({ code, name });
+      changed = true;
+    }
+  });
+  if (changed) {
+    catalog.icds = catalog.icds.slice(0, 400);
+    saveCatalog();
+  }
+}
+
+function renderCatalogDatalists() {
+  $('dlIcdCatalog').innerHTML = catalog.icds
+    .map((i) => `<option value="${escapeAttr(i.code)}" label="${escapeAttr(i.name || i.code)}"></option>`)
+    .join('');
+
+  $('dlDrugCatalog').innerHTML = catalog.drugs
+    .map((d) => {
+      const meta = [
+        d.tenThuoc && d.tenThuoc !== d.thuoc ? d.tenThuoc : '',
+        d.kho ? `Kho ${d.kho}` : '',
+        d.soLuong ? `SL ${d.soLuong}` : ''
+      ]
+        .filter(Boolean)
+        .join(' · ');
+      return `<option value="${escapeAttr(d.thuoc)}" label="${escapeAttr(meta || d.thuoc)}"></option>`;
+    })
+    .join('');
+
+  updateMultiIcdDatalist('');
+}
+
+function updateMultiIcdDatalist(currentText) {
+  const raw = String(currentText || '');
+  const lastComma = raw.lastIndexOf(',');
+  const prefix = lastComma >= 0 ? `${raw.slice(0, lastComma + 1).trim()} ` : '';
+  const existing = new Set(raw.split(/[;,\n]+/).map((s) => s.trim().toUpperCase()).filter(Boolean));
+
+  $('dlIcdPhuCatalog').innerHTML = catalog.icds
+    .filter((i) => !existing.has(String(i.code || '').toUpperCase()))
+    .map((i) => `<option value="${escapeAttr(prefix + i.code)}" label="${escapeAttr(i.name || i.code)}"></option>`)
+    .join('');
+}
+
+// =========================================================================
+// LIVE RECORDER XUYÊN TAB
+// =========================================================================
+
+function updateRecBannerUI(session) {
+  const active = Boolean(session?.active);
+  $('recBanner').classList.toggle('hidden', !active);
+  if (!active) return;
+
+  const fCount = session.fields?.length || 0;
+  const dCount = session.drugs?.length || 0;
+  const hasIcd = Boolean(session.icd?.benhChinh || session.icd?.benhPhu);
+  const icdText = hasIcd ? ` · ICD ${session.icd.benhChinh || 'phụ'}` : '';
+  $('recBannerText').textContent = `Đang ghi: ${fCount} mục${icdText} · ${dCount} thuốc`;
+}
+
+async function syncRecBannerFromStorage() {
+  const data = await chrome.storage.local.get(STORAGE_KEYS.recSession);
+  updateRecBannerUI(data[STORAGE_KEYS.recSession] || null);
+}
+
+async function startLiveRec() {
+  closeAllPopovers();
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (!tab?.id || /^(chrome|edge|about):/.test(tab.url || '')) {
+    return setStatus('Hãy mở tab hệ thống HIS trước khi bấm Ghi ca.', 'err');
+  }
+  chrome.runtime.sendMessage({ type: 'HIS_REC_START', tabId: tab.id }, (resp) => {
+    if (resp?.ok) {
+      updateRecBannerUI(resp.session);
+      setStatus('Đang ghi ca khám... Hãy khám, chọn ICD và kê đơn bình thường.', 'idle');
+    }
+  });
+}
+
+async function stopLiveRecAndReview() {
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  chrome.runtime.sendMessage({ type: 'HIS_REC_STOP', tabId: tab?.id }, (resp) => {
+    updateRecBannerUI(null);
+    const s = resp?.session;
+    const hasData = s && (s.fields?.length || s.drugs?.length || s.icd?.benhChinh || s.icd?.benhPhu);
+    if (!hasData) return setStatus('Chưa ghi nhận thao tác nào trên HIS.', 'warn');
+
+    if (s.drugs?.length) learnDrugs(s.drugs);
+    if (s.icd?.benhChinh || s.icd?.benhPhu) learnIcds(s.icd.benhChinh, s.icd.benhPhu, s.icd.labels || {});
+
+    const recCode = (s.icd?.benhChinh || '').trim();
+    const recLabels = s.icd?.labels || {};
+    const recName = cleanIcdDiseaseName(recLabels[recCode.toUpperCase()] || recLabels[recCode] || '', recCode);
+
+    capturedCaseDraft = {
+      urlMatch: extractUrlHint(s.url || tab?.url || ''),
+      formFields: s.fields || [],
+      icd:
+        s.icd?.benhChinh || s.icd?.benhPhu
+          ? { benhChinh: s.icd.benhChinh || '', benhPhu: s.icd.benhPhu || '', benhChinhName: recName }
+          : null,
+      rx: s.drugs?.length
+        ? {
+            drugs: s.drugs.map(({ _ts, ...clean }) => clean),
+            loiDan: s.loiDan || '',
+            defaultKho: s.defaultKho || s.drugs[0]?.kho || ''
+          }
+        : null
+    };
+
+    const suggestedRecName = resolveSuggestedCaseName(capturedCaseDraft.icd, 'Ca khám vừa ghi', recLabels);
+    switchTab('quick');
+    openCaseCaptureView(suggestedRecName);
+    setStatus('Đã dừng ghi. Đặt tên mặt bệnh rồi bấm Lưu.', 'ok');
+  });
+}
+
+async function cancelLiveRec() {
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  chrome.runtime.sendMessage({ type: 'HIS_REC_CANCEL', tabId: tab?.id }, () => {
+    updateRecBannerUI(null);
+    setStatus('Đã hủy phiên ghi ca khám.', 'idle');
+  });
+}
+
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local' && changes[STORAGE_KEYS.recSession]) {
+    updateRecBannerUI(changes[STORAGE_KEYS.recSession].newValue || null);
+  }
+});
+function cleanIcdDiseaseName(rawText, code = '') {
+  let text = String(rawText || '')
+    .replace(/^[\s×✕✖]+/, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!text) return '';
+
+  if (code) {
+    const escaped = String(code).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    text = text.replace(new RegExp(`^[\\[\\(]?\\s*${escaped}\\s*[\\]\\)]?\\s*[-–—:|\\/]?\\s*`, 'i'), '').trim();
+  }
+  text = text.replace(/^[\[\(]?\s*[A-Z]\d{2}(?:\.\d{1,3})?\s*[\]\)]?\s*[-–—:|\/]\s*/i, '').trim();
+
+  if (!text || text.toUpperCase() === String(code || '').trim().toUpperCase()) return '';
+  if (/^(chọn|--|\.\.\.)/i.test(text)) return '';
+  return text.slice(0, 64);
+}
+
+async function readPrimaryIcdLabel(tabId, selector) {
+  if (!tabId || !selector) return '';
+  try {
+    const res = await chrome.scripting.executeScript({
+      target: { tabId, allFrames: true },
+      func: (sel) => {
+        try {
+          const el = document.querySelector(sel);
+          if (!el) return '';
+
+          const readContainer = (box) => {
+            if (!box) return '';
+            const chosen = box.querySelector('.select2-chosen');
+            if (chosen && !chosen.closest('.select2-default')) {
+              return (chosen.textContent || '').trim();
+            }
+            const rendered = box.querySelector('.select2-selection__rendered');
+            if (rendered) {
+              const clone = rendered.cloneNode(true);
+              clone.querySelectorAll('.select2-selection__clear, .select2-selection__placeholder').forEach((n) => n.remove());
+              return (clone.textContent || '').trim();
+            }
+            return '';
+          };
+
+          if (el.classList?.contains('select2-container')) return readContainer(el);
+
+          const s2v3 = el.id ? document.getElementById(`s2id_${el.id}`) : null;
+          if (s2v3) {
+            const t = readContainer(s2v3);
+            if (t) return t;
+          }
+
+          const s2v4 = el.nextElementSibling?.classList?.contains('select2-container')
+            ? el.nextElementSibling
+            : el.parentElement?.querySelector('.select2-container');
+          if (s2v4) {
+            const t = readContainer(s2v4);
+            if (t) return t;
+          }
+
+          if (el.tagName === 'SELECT' && el.selectedIndex >= 0) {
+            return (el.options[el.selectedIndex]?.textContent || '').trim();
+          }
+          return (el.value || el.textContent || '').trim();
+        } catch {
+          return '';
+        }
+      },
+      args: [selector]
+    });
+    return res.map((r) => r.result).find((t) => t && t.trim()) || '';
+  } catch {
+    return '';
+  }
+}
+
+function resolveSuggestedCaseName(icdObj, tabTitle = '', labelsMap = {}) {
+  const code = String(icdObj?.benhChinh || '').trim();
+  if (code) {
+    const upper = code.toUpperCase();
+    const fromCatalog = catalog.icds.find((x) => String(x.code || '').toUpperCase() === upper)?.name || '';
+    const candidates = [icdObj?.benhChinhName, labelsMap[upper], labelsMap[code], fromCatalog];
+    for (const raw of candidates) {
+      const cleaned = cleanIcdDiseaseName(raw, code);
+      if (cleaned) return cleaned;
+    }
+    return `Ca khám ${code}`;
+  }
+  return (tabTitle || 'Ca khám mới').slice(0, 42);
+}
+// =========================================================================
+// TAB 1: CHẠY NHANH (KỊCH BẢN)
+// =========================================================================
+
+async function runCaptureCase(targetCombo = null) {
+  closeAllPopovers();
+  const isUpdating = Boolean(targetCombo?.id);
+  setStatus(
+    isUpdating
+      ? `Đang quét màn hình HIS để cập nhật "${targetCombo.name}"...`
+      : 'Đang chụp Biểu mẫu, Mã bệnh và Toa thuốc trên HIS...',
+    'idle'
+  );
+
+  try {
+    await refreshCurrentContext();
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+
+    const excludeSelectors = [
+      icdMap.benhChinh,
+      icdMap.benhPhu,
+      rxMap.kho,
+      rxMap.thuoc,
+      rxMap.soLuong,
+      rxMap.lieuLan,
+      rxMap.soLan,
+      rxMap.soNgay,
+      rxMap.lieuDung,
+      rxMap.cachDung,
+      rxMap.loiDan
+    ].filter(Boolean);
+
+    const [formRes, icdRes, rxRes, rawIcdLabel] = await Promise.all([
+      executeInAllFrames('captureForm', { excludeSelectors }),
+      icdMap.benhChinh || icdMap.benhPhu ? executeInAllFrames('captureDiagnosis', { map: icdMap }) : Promise.resolve([]),
+      executeInAllFrames('capturePrescription', { map: rxMap }),
+      icdMap.benhChinh && tab?.id ? readPrimaryIcdLabel(tab.id, icdMap.benhChinh) : Promise.resolve('')
+    ]);
+
+    const formFields = formRes.flatMap((r) => r.fields || []);
+    const icdHit = icdRes.find((r) => r.matchedFrame && (r.benhChinh || r.benhPhu)) || null;
+    const rxHit = rxRes.find((r) => r.matchedFrame && r.drugs?.length > 0) || null;
+
+    if (!formFields.length && !icdHit && !rxHit) {
+      return setStatus('Chưa phát hiện dữ liệu khám, mã bệnh hay toa thuốc trên màn hình HIS này.', 'warn');
+    }
+
+    const benhChinhName = icdHit?.benhChinh ? cleanIcdDiseaseName(rawIcdLabel, icdHit.benhChinh) : '';
+
+    capturedCaseDraft = {
+      targetComboId: isUpdating ? targetCombo.id : null,
+      urlMatch: extractUrlHint(tab?.url || ''),
+      formFields,
+      icd: icdHit ? { benhChinh: icdHit.benhChinh || '', benhPhu: icdHit.benhPhu || '', benhChinhName } : null,
+      rx: rxHit
+        ? { drugs: rxHit.drugs, loiDan: rxHit.loiDan || '', defaultKho: rxHit.defaultKho || rxHit.drugs[0]?.kho || '' }
+        : null
+    };
+
+    const suggested = isUpdating
+      ? targetCombo.name
+      : resolveSuggestedCaseName(capturedCaseDraft.icd, tab?.title || 'Ca khám mới');
+
+    openCaseCaptureView(suggested);
+    setStatus(
+      isUpdating
+        ? 'Bỏ bớt mục không cần bằng nút × rồi bấm Cập nhật.'
+        : 'Đã chụp xong. Gạch bỏ mục không cần (×) rồi bấm Lưu.',
+      'ok'
+    );
+  } catch (err) {
+    setStatus(err.message || 'Không thể chụp ca khám trên HIS.', 'err');
+  }
+}
+
+function renderCaseCaptureParts(isInitial = false) {
+  if (!capturedCaseDraft) return;
+  const { formFields, icd, rx, targetComboId } = capturedCaseDraft;
+  const existingCombo = targetComboId ? combos.find((c) => c.id === targetComboId) : null;
+
+  // 1. Biểu mẫu (cho phép bấm × loại từng ô)
+  const hasForm = formFields.length > 0;
+  if (isInitial) $('caseChkForm').checked = hasForm;
+  else if (!hasForm) $('caseChkForm').checked = false;
+  $('caseChkForm').disabled = !hasForm;
+  $('casePartForm').classList.toggle('disabled', !hasForm);
+  $('caseFormMeta').textContent = hasForm ? `${formFields.length} mục` : existingCombo?.formId ? 'Giữ cũ' : 'Trống';
+  $('caseFormMeta').className = `state-text ${hasForm ? 'ok' : ''}`;
+
+  const formBox = $('caseFormPreview');
+  formBox.innerHTML = '';
+  if (!hasForm) {
+    formBox.innerHTML = '<div style="padding:2px 6px;">Không có mục biểu mẫu nào</div>';
+  } else {
+    formFields.forEach((f, idx) => {
+      const item = document.createElement('div');
+      item.className = 'case-preview-item';
+      const label = f.label || f.selector;
+      const valPreview = String(f.value || '').replace(/\s+/g, ' ').slice(0, 36);
+      item.innerHTML = `
+        <span class="case-preview-text" title="${escapeAttr(`${label}: ${f.value}`)}">
+          <strong>${escapeHtml(label)}</strong>: ${escapeHtml(valPreview)}
+        </span>
+        <button type="button" class="icon-btn sm danger c-rm" title="Bỏ ô này khỏi mẫu">${ICONS.close}</button>
+      `;
+      item.querySelector('.c-rm').addEventListener('click', () => {
+        capturedCaseDraft.formFields.splice(idx, 1);
+        renderCaseCaptureParts(false);
+      });
+      formBox.appendChild(item);
+    });
+  }
+
+  // 2. Mã bệnh ICD10
+  const hasIcd = Boolean(icd && (icd.benhChinh || icd.benhPhu));
+  if (isInitial) $('caseChkIcd').checked = hasIcd;
+  else if (!hasIcd) $('caseChkIcd').checked = false;
+  $('caseChkIcd').disabled = !hasIcd;
+  $('casePartIcd').classList.toggle('disabled', !hasIcd);
+  $('caseIcdMeta').textContent = hasIcd ? 'Đã quét' : existingCombo?.icdId ? 'Giữ cũ' : icdMap.benhChinh ? 'Trống' : 'Chưa nối ô';
+  $('caseIcdMeta').className = `state-text ${hasIcd ? 'ok' : ''}`;
+  $('caseIcdPreview').innerHTML = hasIcd
+    ? `<div style="padding:2px 6px;">Chính: <strong style="color:var(--text-2);">${escapeHtml(icd.benhChinh || '—')}</strong>${icd.benhChinhName ? ` (${escapeHtml(icd.benhChinhName)})` : ''}${icd.benhPhu ? ` · Phụ: ${escapeHtml(icd.benhPhu)}` : ''}</div>`
+    : '<div style="padding:2px 6px;">Không thấy mã bệnh</div>';
+
+  // 3. Toa thuốc (cho phép bấm × loại từng thuốc)
+  const drugs = rx?.drugs || [];
+  const hasRx = drugs.length > 0;
+  if (isInitial) $('caseChkRx').checked = hasRx;
+  else if (!hasRx) $('caseChkRx').checked = false;
+  $('caseChkRx').disabled = !hasRx;
+  $('casePartRx').classList.toggle('disabled', !hasRx);
+  $('caseRxMeta').textContent = hasRx ? `${drugs.length} thuốc` : existingCombo?.rxId ? 'Giữ cũ' : 'Trống';
+  $('caseRxMeta').className = `state-text ${hasRx ? 'ok' : ''}`;
+
+  const rxBox = $('caseRxPreview');
+  rxBox.innerHTML = '';
+  if (!hasRx) {
+    rxBox.innerHTML = '<div style="padding:2px 6px;">Không có thuốc nào</div>';
+  } else {
+    drugs.forEach((d, idx) => {
+      const item = document.createElement('div');
+      item.className = 'case-preview-item';
+      const qtyPart = d.soLuong ? ` (SL ${d.soLuong}${d.soNgay ? ` · ${d.soNgay}ng` : ''})` : '';
+      item.innerHTML = `
+        <span class="case-preview-text" title="${escapeAttr(`${d.thuoc}${qtyPart}`)}">
+          <strong>${escapeHtml(d.thuoc)}</strong>${escapeHtml(qtyPart)}
+        </span>
+        <button type="button" class="icon-btn sm danger c-rm" title="Bỏ thuốc này khỏi đơn">${ICONS.close}</button>
+      `;
+      item.querySelector('.c-rm').addEventListener('click', () => {
+        capturedCaseDraft.rx.drugs.splice(idx, 1);
+        renderCaseCaptureParts(false);
+      });
+      rxBox.appendChild(item);
+    });
+  }
+}
+
+function openCaseCaptureView(suggestedName) {
+  const existingCombo = capturedCaseDraft?.targetComboId
+    ? combos.find((c) => c.id === capturedCaseDraft.targetComboId)
+    : null;
+
+  if ($('caseCaptureTitle')) {
+    $('caseCaptureTitle').textContent = existingCombo ? 'Cập nhật kịch bản từ HIS' : 'Lưu ca khám thành Kịch bản';
+  }
+  $('btnCaseSave').textContent = existingCombo ? 'Cập nhật' : 'Lưu Kịch bản';
+  $('caseName').value = suggestedName;
+  $('caseChkPin').checked = existingCombo ? Boolean(existingCombo.pinned) : true;
+
+  renderCaseCaptureParts(true);
+
+  $('quickToolbar').classList.add('hidden');
+  $('comboList').classList.add('hidden');
+  $('comboEditorView').classList.add('hidden');
+  $('caseCaptureView').classList.remove('hidden');
+}
+
+function closeCaseCaptureView() {
+  capturedCaseDraft = null;
+  $('caseCaptureView').classList.add('hidden');
+  $('quickToolbar').classList.remove('hidden');
+  $('comboList').classList.remove('hidden');
+}
+
+async function handleCaseSave() {
+  if (!capturedCaseDraft) return;
+  const name = $('caseName').value.trim();
+  if (!name) return setStatus('Hãy đặt tên cho kịch bản.', 'err');
+
+  const keepForm = $('caseChkForm').checked && capturedCaseDraft.formFields.length > 0;
+  const keepIcd = $('caseChkIcd').checked && Boolean(capturedCaseDraft.icd);
+  const keepRx = $('caseChkRx').checked && Boolean(capturedCaseDraft.rx?.drugs?.length);
+  if (!keepForm && !keepIcd && !keepRx) return setStatus('Cần chọn ít nhất 1 phần để lưu.', 'err');
+
+  const ts = Date.now();
+  const existingCombo = capturedCaseDraft.targetComboId
+    ? combos.find((c) => c.id === capturedCaseDraft.targetComboId)
+    : null;
+
+  let formId = existingCombo?.formId || '';
+  let icdId = existingCombo?.icdId || '';
+  let rxId = existingCombo?.rxId || '';
+
+  if (keepForm) {
+    if (formId && templates.some((t) => t.id === formId)) {
+      templates = templates.map((t) =>
+        t.id === formId
+          ? { ...t, urlMatch: capturedCaseDraft.urlMatch || t.urlMatch, fields: capturedCaseDraft.formFields }
+          : t
+      );
+    } else {
+      formId = `tpl_${ts}`;
+      templates.unshift({
+        id: formId,
+        name: `${name} (Biểu mẫu)`,
+        urlMatch: capturedCaseDraft.urlMatch || '',
+        fields: capturedCaseDraft.formFields
+      });
+    }
+  }
+
+  if (keepIcd) {
+    if (icdId && icdTemplates.some((x) => x.id === icdId)) {
+      icdTemplates = icdTemplates.map((x) =>
+        x.id === icdId
+          ? { ...x, benhChinh: capturedCaseDraft.icd.benhChinh, benhPhu: capturedCaseDraft.icd.benhPhu }
+          : x
+      );
+    } else {
+      icdId = `icd_${ts}`;
+      icdTemplates.unshift({
+        id: icdId,
+        name: `${name} (ICD)`,
+        benhChinh: capturedCaseDraft.icd.benhChinh,
+        benhPhu: capturedCaseDraft.icd.benhPhu
+      });
+    }
+  }
+
+  if (keepRx) {
+    if (rxId && rxTemplates.some((r) => r.id === rxId)) {
+      rxTemplates = rxTemplates.map((r) =>
+        r.id === rxId
+          ? {
+              ...r,
+              defaultKho: capturedCaseDraft.rx.defaultKho || r.defaultKho,
+              loiDan: capturedCaseDraft.rx.loiDan,
+              drugs: capturedCaseDraft.rx.drugs
+            }
+          : r
+      );
+    } else {
+      rxId = `rx_${ts}`;
+      rxTemplates.unshift({
+        id: rxId,
+        name: `${name} (Đơn thuốc)`,
+        defaultKho: capturedCaseDraft.rx.defaultKho,
+        benhChinh: '',
+        benhPhu: '',
+        loiDan: capturedCaseDraft.rx.loiDan,
+        drugs: capturedCaseDraft.rx.drugs
+      });
+    }
+  }
+
+  if (existingCombo) {
+    combos = combos.map((c) =>
+      c.id === existingCombo.id ? { ...c, name, formId, icdId, rxId, pinned: $('caseChkPin').checked } : c
+    );
+  } else {
+    combos.unshift({
+      id: `combo_${ts}`,
+      name,
+      formId,
+      icdId,
+      rxId,
+      pinned: $('caseChkPin').checked
+    });
+  }
+
+  await chrome.storage.local.set({
+    [STORAGE_KEYS.templates]: templates,
+    [STORAGE_KEYS.icdTemplates]: icdTemplates,
+    [STORAGE_KEYS.rxTemplates]: rxTemplates,
+    [STORAGE_KEYS.combos]: combos
+  });
+
+  if (keepIcd) {
+    const icdLabelMap = capturedCaseDraft.icd.benhChinhName
+      ? { [capturedCaseDraft.icd.benhChinh.toUpperCase()]: capturedCaseDraft.icd.benhChinhName }
+      : {};
+    learnIcds(capturedCaseDraft.icd.benhChinh, capturedCaseDraft.icd.benhPhu, icdLabelMap);
+  }
+  if (keepRx) learnDrugs(capturedCaseDraft.rx.drugs);
+
+  closeCaseCaptureView();
+  renderAllViews();
+  scheduleCloudPush();
+  setStatus(existingCombo ? `Đã cập nhật "${name}" từ HIS.` : `Đã lưu trọn gói "${name}".`, 'ok');
+}
+
+function buildComboMetaHtml(formObj, icdObj, rxObj) {
+  const parts = [];
+  if (formObj) parts.push(`<span>${formObj.fields.length} mục</span>`);
+  if (icdObj) {
+    const code = icdObj.benhChinh || 'ICD';
+    parts.push(`<span class="icd-code">${escapeHtml(code)}</span>`);
+  }
+  if (rxObj) parts.push(`<span>${(rxObj.drugs || []).length} thuốc</span>`);
+  if (!parts.length) return '<span>Chưa gắn bước</span>';
+  return parts.join('<span class="meta-sep">·</span>');
+}
+async function duplicateComboAsSimilar(combo) {
+  const ts = Date.now();
+  const newName = `${combo.name} (Mới)`;
+  let formId = '';
+  let icdId = '';
+  let rxId = '';
+
+  const formObj = templates.find((t) => t.id === combo.formId);
+  if (formObj) {
+    formId = `tpl_${ts}`;
+    const copy = JSON.parse(JSON.stringify(formObj));
+    copy.id = formId;
+    copy.name = `${newName} (Biểu mẫu)`;
+    templates.unshift(copy);
+  }
+
+  const icdObj = icdTemplates.find((x) => x.id === combo.icdId);
+  if (icdObj) {
+    icdId = `icd_${ts}`;
+    icdTemplates.unshift({ ...icdObj, id: icdId, name: `${newName} (ICD)` });
+  }
+
+  const rxObj = rxTemplates.find((r) => r.id === combo.rxId);
+  if (rxObj) {
+    rxId = `rx_${ts}`;
+    const copy = JSON.parse(JSON.stringify(rxObj));
+    copy.id = rxId;
+    copy.name = `${newName} (Đơn thuốc)`;
+    rxTemplates.unshift(copy);
+  }
+
+  const newCombo = { id: `combo_${ts}`, name: newName, formId, icdId, rxId, pinned: false };
+  combos.unshift(newCombo);
+
+  await chrome.storage.local.set({
+    [STORAGE_KEYS.templates]: templates,
+    [STORAGE_KEYS.icdTemplates]: icdTemplates,
+    [STORAGE_KEYS.rxTemplates]: rxTemplates,
+    [STORAGE_KEYS.combos]: combos
+  });
+
+  renderAllViews();
+  scheduleCloudPush();
+  openComboEditor(newCombo);
+  $('comboName').focus();
+  $('comboName').select();
+  setStatus(`Đã tạo bản tương tự "${combo.name}". Đổi tên hoặc bấm bút để chỉnh nhanh.`, 'ok');
+}
+function renderComboList() {
+  const keyword = $('comboSearchInput').value.trim().toLowerCase();
+  const container = $('comboList');
+  container.className = 'flat-list';
+  container.innerHTML = '';
+
+  const sortedAll = getSortedCombos();
+  const slotMap = new Map();
+  sortedAll.slice(0, 5).forEach((c, idx) => slotMap.set(c.id, idx + 1));
+
+  const filtered = sortedAll.filter((c) => {
+    if (!keyword) return true;
+    const f = templates.find((t) => t.id === c.formId)?.name || '';
+    const i = icdTemplates.find((x) => x.id === c.icdId);
+    const r = rxTemplates.find((x) => x.id === c.rxId)?.name || '';
+    return `${c.name} ${f} ${i?.name || ''} ${i?.benhChinh || ''} ${r}`.toLowerCase().includes(keyword);
+  });
+
+  if (!filtered.length) {
+    if (keyword) {
+      container.innerHTML = `
+        <div class="empty-state">
+          <div>Không tìm thấy kịch bản phù hợp.</div>
+          <div class="empty-actions"><button type="button" class="btn-ghost btn-sm e-clear">Xóa tìm kiếm</button></div>
+        </div>`;
+      container.querySelector('.e-clear').addEventListener('click', () => clearSearchInput('comboSearchInput'));
+    } else {
+      container.innerHTML = `
+        <div class="empty-state">
+          <div>Chưa có kịch bản khám bệnh nào</div>
+          <div class="empty-actions empty-cta">
+            <button type="button" class="btn-ghost btn-sm e-rec" style="color:var(--danger); border-color:var(--danger-soft);">${ICONS.rec}<span>Ghi ca tự động</span></button>
+            <button type="button" class="btn-soft btn-sm e-cap">Chụp ca đang mở</button>
+          </div>
+        </div>`;
+      container.querySelector('.e-rec').addEventListener('click', startLiveRec);
+      container.querySelector('.e-cap').addEventListener('click', () => runCaptureCase());
+    }
+    return;
+  }
+
+  filtered.forEach((combo) => {
+    const formObj = templates.find((t) => t.id === combo.formId);
+    const icdObj = icdTemplates.find((x) => x.id === combo.icdId);
+    const rxObj = rxTemplates.find((x) => x.id === combo.rxId);
+    const slotNum = slotMap.get(combo.id);
+
+    const isRunning = activeComboId === combo.id;
+    const isDone = doneComboId === combo.id;
+    const stateClass = `${combo.pinned ? ' is-pinned' : ''}${isRunning ? ' is-running' : ''}${isDone ? ' is-done' : ''}`;
+
+    const badgeInner = isRunning
+      ? '<span class="spin-ring"></span>'
+      : isDone
+      ? ICONS.check
+      : slotNum || '·';
+
+    const menuActions = [
+      {
+        label: combo.pinned ? 'Bỏ ghim' : 'Ghim lên đầu (Alt+1..5)',
+        icon: ICONS.pin,
+        onClick: async () => {
+          combos = combos.map((x) => (x.id === combo.id ? { ...x, pinned: !x.pinned } : x));
+          await saveCombos();
+          setStatus(combo.pinned ? `Đã bỏ ghim "${combo.name}".` : `Đã ghim "${combo.name}".`, 'ok');
+        }
+      },
+      { label: 'Chỉnh sửa', icon: ICONS.edit, onClick: () => openComboEditor(combo) },
+      { label: 'Cập nhật từ HIS', icon: ICONS.refresh, onClick: () => runCaptureCase(combo) },
+      {
+        label: 'Tạo tương tự',
+        icon: ICONS.copy,
+        onClick: () => duplicateComboAsSimilar(combo)
+      },
+      { sep: true },
+      {
+        label: 'Xóa kịch bản',
+        icon: ICONS.trash,
+        danger: true,
+        onClick: async () => {
+          if (!(await askConfirm('Xóa kịch bản', `Xóa "${combo.name}" khỏi danh sách? Dữ liệu sẽ đồng bộ xóa trên các máy cùng nhóm.`))) return;
+          combos = combos.filter((x) => x.id !== combo.id);
+          await saveCombos();
+          setStatus('Đã xóa kịch bản.', 'idle');
+        }
+      }
+    ];
+
+    const row = document.createElement('div');
+    row.className = `flat-row${stateClass}`;
+    row.title = slotNum ? `Bấm để chạy ngay (hoặc nhấn Alt+${slotNum})` : 'Bấm để chạy ngay';
+    row.innerHTML = `
+      <span class="slot-num">${badgeInner}</span>
+      <div class="flat-main">
+        <div class="flat-title">
+          ${combo.pinned ? ICONS.pinSmall : ''}
+          <span>${escapeHtml(combo.name)}</span>
+        </div>
+        <div class="flat-sub">${buildComboMetaHtml(formObj, icdObj, rxObj)}</div>
+      </div>
+      <button type="button" class="icon-btn sm act-more" title="Tùy chọn">${ICONS.more}</button>
+    `;
+
+    row.addEventListener('click', (e) => {
+      if (e.target.closest('.act-more')) return;
+      runCombo(combo);
+    });
+    row.querySelector('.act-more').addEventListener('click', (e) => {
+      e.stopPropagation();
+      openRowMenu(e.currentTarget, menuActions);
+    });
+    container.appendChild(row);
+  });
+}
+
+function populateSelectOptions(selectEl, items, selectedId, labelFn) {
+  selectEl.innerHTML = '<option value="">— Không dùng bước này —</option>';
+  items.forEach((item) => {
+    const opt = document.createElement('option');
+    opt.value = item.id;
+    opt.textContent = labelFn(item);
+    if (item.id === selectedId) opt.selected = true;
+    selectEl.appendChild(opt);
+  });
+}
+
+function syncComboQuickEditBtns() {
+  const configs = [
+    ['comboFormSelect', 'btnQuickEditForm', 'biểu mẫu'],
+    ['comboIcdSelect', 'btnQuickEditIcd', 'mã bệnh'],
+    ['comboRxSelect', 'btnQuickEditRx', 'đơn thuốc']
+  ];
+  configs.forEach(([selId, btnId, label]) => {
+    const btn = $(btnId);
+    if (!btn) return;
+    const hasVal = Boolean($(selId).value);
+    btn.innerHTML = hasVal ? ICONS.edit : ICONS.plus;
+    btn.title = hasVal ? `Sửa nhanh ${label} đang chọn` : `Tạo nhanh ${label} mới`;
+  });
+}
+
+function openComboEditor(combo = null) {
+  closeAllPopovers();
+  if (pickingState) stopPicking(true);
+  editingComboId = combo ? combo.id : null;
+  $('comboEditorTitle').textContent = editingComboId ? 'Chỉnh sửa kịch bản' : 'Tạo kịch bản';
+
+  $('comboName').value = combo ? combo.name : '';
+  populateSelectOptions($('comboFormSelect'), templates, combo?.formId || '', (t) => `${t.name} (${t.fields.length} mục)`);
+  populateSelectOptions($('comboIcdSelect'), icdTemplates, combo?.icdId || '', (x) => `${x.name}${x.benhChinh ? ` [${x.benhChinh}]` : ''}`);
+  populateSelectOptions($('comboRxSelect'), rxTemplates, combo?.rxId || '', (r) => `${r.name} (${(r.drugs || []).length} thuốc)`);
+  syncComboQuickEditBtns();
+
+  $('quickToolbar').classList.add('hidden');
+  $('comboList').classList.add('hidden');
+  $('caseCaptureView').classList.add('hidden');
+  $('comboEditorView').classList.remove('hidden');
+}
+
+function openQuickSubEditor(kind) {
+  const draft = {
+    editingComboId,
+    name: $('comboName').value,
+    formId: $('comboFormSelect').value,
+    icdId: $('comboIcdSelect').value,
+    rxId: $('comboRxSelect').value
+  };
+
+  closeComboEditor();
+  switchTab('manage');
+  switchSubTab(kind);
+  comboReturnDraft = draft;
+
+  if (kind === 'form') {
+    const item = templates.find((t) => t.id === draft.formId) || null;
+    openEditor(item);
+  } else if (kind === 'icd') {
+    const item = icdTemplates.find((x) => x.id === draft.icdId) || null;
+    openIcdEditor(item);
+  } else if (kind === 'rx') {
+    const item = rxTemplates.find((r) => r.id === draft.rxId) || null;
+    openRxEditor(item);
+  }
+}
+
+function resumeComboAfterSubEdit() {
+  if (!comboReturnDraft) return;
+  const draft = comboReturnDraft;
+  comboReturnDraft = null;
+  switchTab('quick');
+  openComboEditor({
+    id: draft.editingComboId,
+    name: draft.name,
+    formId: draft.formId,
+    icdId: draft.icdId,
+    rxId: draft.rxId
+  });
+}
+
+function closeComboEditor() {
+  editingComboId = null;
+  $('comboEditorView').classList.add('hidden');
+  $('quickToolbar').classList.remove('hidden');
+  $('comboList').classList.remove('hidden');
+}
+
+async function handleComboSave() {
+  const name = $('comboName').value.trim();
+  const formId = $('comboFormSelect').value;
+  const icdId = $('comboIcdSelect').value;
+  const rxId = $('comboRxSelect').value;
+
+  if (!name) return setStatus('Hãy đặt tên cho kịch bản.', 'err');
+  if (!formId && !icdId && !rxId) return setStatus('Cần chọn ít nhất 1 bước.', 'err');
+
+  if (editingComboId) {
+    combos = combos.map((c) => (c.id === editingComboId ? { ...c, name, formId, icdId, rxId } : c));
+  } else {
+    combos.unshift({ id: `combo_${Date.now()}`, name, formId, icdId, rxId, pinned: false });
+  }
+
+  await saveCombos();
+  closeComboEditor();
+  setStatus(`Đã lưu kịch bản "${name}".`, 'ok');
+}
+
+async function runCombo(combo) {
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (!tab?.id || /^(chrome|edge|about):/.test(tab.url || '')) {
+    return setStatus('Hãy mở tab hệ thống HIS trước khi chạy kịch bản.', 'err');
+  }
+  activeComboId = combo.id;
+  doneComboId = null;
+  recordComboUsage(combo.id);
+  renderComboList();
+  chrome.runtime.sendMessage({ type: 'HIS_RUN_COMBO', tabId: tab.id, comboId: combo.id });
+}
+
+// =========================================================================
+// TAB 2 -> BIỂU MẪU
+// =========================================================================
+
+async function runCaptureForm() {
+  setStatus('Đang đọc biểu mẫu trên HIS...', 'idle');
+  try {
+    await refreshCurrentContext();
+    const frameResults = await executeInAllFrames('captureForm', {});
+    const allFields = frameResults.flatMap((r) => r.fields || []);
+    if (!allFields.length) return setStatus('Chưa có ô nào chứa dữ liệu trên màn hình HIS này.', 'warn');
+
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    openEditor(
+      {
+        id: null,
+        name: (tab?.title || 'Biểu mẫu mới').slice(0, 50),
+        urlMatch: extractUrlHint(tab?.url || ''),
+        fields: allFields
+      },
+      true
+    );
+    setStatus(`Đã lấy ${allFields.length} mục từ HIS. Kiểm tra rồi bấm Lưu.`, 'ok');
+  } catch (err) {
+    setStatus(err.message || 'Không thể đọc biểu mẫu trên HIS.', 'err');
+  }
+}
+
+async function runFill(tpl) {
+  setStatus(`Đang điền "${tpl.name}"...`, 'idle');
+  try {
+    const frameResults = await executeInAllFrames('fill', { fields: tpl.fields, mode: uiPrefs.fillMode });
+    const filledSet = new Set();
+    const skippedSet = new Set();
+    frameResults.forEach(({ filledIndices = [], skippedIndices = [] }) => {
+      filledIndices.forEach((idx) => filledSet.add(idx));
+      skippedIndices.forEach((idx) => skippedSet.add(idx));
+    });
+
+    const total = tpl.fields.length;
+    const missing = total - new Set([...filledSet, ...skippedSet]).size;
+
+    if (filledSet.size === 0 && skippedSet.size > 0) setStatus('Các ô đều đã có chữ (đang để "Giữ" trong Cài đặt).', 'warn');
+    else if (missing > 0) setStatus(`Đã điền ${filledSet.size}/${total} mục (${missing} không có ở trang này).`, 'warn');
+    else setStatus(`Đã điền xong ${filledSet.size}/${total} mục.`, 'ok');
+  } catch (err) {
+    setStatus(err.message || 'Lỗi kết nối trang HIS.', 'err');
+  }
+}
+
+async function runUndo() {
+  try {
+    const frameResults = await executeInAllFrames('undo');
+    const totalRestored = frameResults.reduce((sum, r) => sum + (r.restored || 0), 0);
+    setStatus(
+      totalRestored > 0 ? `Đã hoàn tác ${totalRestored} ô vừa điền.` : 'Chưa có thao tác nào để hoàn tác.',
+      totalRestored > 0 ? 'ok' : 'idle'
+    );
+  } catch (err) {
+    setStatus(err.message || 'Lỗi hoàn tác.', 'err');
+  }
+}
+
+function renderList() {
+  const keyword = $('searchInput').value.trim().toLowerCase();
+  const container = $('templateList');
+  container.innerHTML = '';
+
+  const filtered = templates
+    .map((tpl) => ({ tpl, matched: isContextMatch(tpl) }))
+    .filter(({ tpl }) => !keyword || tpl.name.toLowerCase().includes(keyword) || (tpl.urlMatch || '').toLowerCase().includes(keyword))
+    .sort((a, b) => Number(b.matched) - Number(a.matched));
+
+  if (!filtered.length) {
+    if (keyword) {
+      container.innerHTML = `
+        <div class="empty-state">
+          <div>Không tìm thấy biểu mẫu phù hợp.</div>
+          <div class="empty-actions"><button type="button" class="btn-ghost btn-sm e-clear">Xóa tìm kiếm</button></div>
+        </div>`;
+      container.querySelector('.e-clear').addEventListener('click', () => clearSearchInput('searchInput'));
+    } else {
+      container.innerHTML = `
+        <div class="empty-state">
+          <div>Chưa có biểu mẫu nào</div>
+          <div class="empty-actions empty-cta">
+            <button type="button" class="btn-soft btn-sm e-cap">Lấy từ HIS</button>
+            <button type="button" class="btn-ghost btn-sm e-new">Tạo mới</button>
+          </div>
+        </div>`;
+      container.querySelector('.e-cap').addEventListener('click', runCaptureForm);
+      container.querySelector('.e-new').addEventListener('click', () => openEditor());
+    }
+    return;
+  }
+
+  filtered.forEach(({ tpl, matched }) => {
+    const row = document.createElement('div');
+    row.className = 'flat-row';
+    row.title = 'Bấm để điền biểu mẫu lên HIS';
+    const preview = tpl.fields[0]?.label || tpl.fields[0]?.value || '';
+    const sub = `${tpl.fields.length} mục${matched ? ' · Khớp trang' : preview ? ` · ${preview}` : ''}`;
+
+    row.innerHTML = `
+      <span class="dot ${matched ? 'ok' : ''}"></span>
+      <div class="flat-main">
+        <div class="flat-title"><span>${escapeHtml(tpl.name)}</span></div>
+        <div class="flat-sub"><span>${escapeHtml(sub)}</span></div>
+      </div>
+      <button type="button" class="icon-btn sm act-more" title="Tùy chọn">${ICONS.more}</button>
+    `;
+
+    row.addEventListener('click', (e) => {
+      if (e.target.closest('.act-more')) return;
+      runFill(tpl);
+    });
+    row.querySelector('.act-more').addEventListener('click', (e) => {
+      e.stopPropagation();
+      openRowMenu(e.currentTarget, [
+        { label: 'Chỉnh sửa', icon: ICONS.edit, onClick: () => openEditor(tpl) },
+        {
+          label: 'Tạo tương tự',
+          icon: ICONS.copy,
+          onClick: async () => {
+            const copy = JSON.parse(JSON.stringify(tpl));
+            copy.id = `tpl_${Date.now()}`;
+            copy.name = `${tpl.name} (Mới)`;
+            templates.unshift(copy);
+            await saveTemplates();
+            openEditor(copy);
+            $('tplName').focus();
+            $('tplName').select();
+            setStatus(`Đã tạo bản tương tự "${tpl.name}".`, 'ok');
+          }
+        },
+        { sep: true },
+        {
+          label: 'Xóa biểu mẫu',
+          icon: ICONS.trash,
+          danger: true,
+          onClick: async () => {
+            if (!(await askConfirm('Xóa biểu mẫu', `Xóa biểu mẫu "${tpl.name}"?`))) return;
+            templates = templates.filter((t) => t.id !== tpl.id);
+            await saveTemplates();
+            setStatus('Đã xóa biểu mẫu.', 'idle');
+          }
+        }
+      ]);
+    });
+
+    container.appendChild(row);
+  });
+}
+
+function updateFieldRowMeta(row) {
+  const hasSel = Boolean(row.querySelector('.f-selector').value.trim());
+  const typeVal = row.querySelector('.f-type').value;
+  const delayVal = Number(row.querySelector('.f-delay').value) || 0;
+
+  const badge = row.querySelector('.f-conn-state');
+  badge.innerHTML = hasSel ? ICONS.check : 'Chưa nối';
+  badge.className = `state-text ${hasSel ? 'ok' : 'warn'}`;
+
+  const delayText = delayVal > 0 ? ` · ${delayVal}ms` : '';
+  row.querySelector('.f-tech-label').textContent = `Kỹ thuật (${TYPE_NAMES[typeVal] || typeVal}${delayText})`;
+}
+
+function addFieldRow(field = { selector: '', label: '', type: 'text', value: '', delayMs: 0 }) {
+  const row = document.createElement('div');
+  row.className = 'field-item';
+  row.innerHTML = `
+    <div class="row-gap">
+      ${ICONS.drag}
+      <input type="text" class="f-label" placeholder="Tên mục (VD: Toàn thân)" value="${escapeAttr(field.label || '')}" />
+      <span class="f-conn-state state-text"></span>
+      <button type="button" class="btn-soft btn-sm f-pick">Chọn</button>
+      <button type="button" class="icon-btn sm f-test" title="Kiểm tra trên HIS">${ICONS.eye}</button>
+      <button type="button" class="icon-btn sm danger f-remove" title="Xóa">${ICONS.close}</button>
+    </div>
+    <textarea class="f-value" rows="2" placeholder="Nội dung sẽ điền...">${escapeHtml(field.value || '')}</textarea>
+    <details class="tech-box">
+      <summary><span class="f-tech-label">Kỹ thuật</span>${ICONS.chevDown}</summary>
+      <div class="tech-grid">
+        <input type="text" class="f-selector" placeholder="CSS Selector" value="${escapeAttr(field.selector || '')}" />
+        <select class="f-type">
+          <option value="text" ${field.type === 'text' ? 'selected' : ''}>Ô chữ</option>
+          <option value="select2" ${field.type === 'select2' ? 'selected' : ''}>Danh sách tìm</option>
+          <option value="select" ${field.type === 'select' ? 'selected' : ''}>Danh sách chọn</option>
+          <option value="radio" ${field.type === 'radio' ? 'selected' : ''}>Chọn 1</option>
+          <option value="checkbox" ${field.type === 'checkbox' ? 'selected' : ''}>Tích chọn</option>
+          <option value="richtext" ${field.type === 'richtext' ? 'selected' : ''}>Văn bản dài</option>
+        </select>
+        <input type="number" class="f-delay" min="0" step="50" value="${Number(field.delayMs) || 0}" title="Chờ trước khi điền (ms)" placeholder="ms" />
+      </div>
+    </details>
+  `;
+
+  row.querySelector('.f-selector').addEventListener('input', () => updateFieldRowMeta(row));
+  row.querySelector('.f-type').addEventListener('change', () => updateFieldRowMeta(row));
+  row.querySelector('.f-delay').addEventListener('input', () => updateFieldRowMeta(row));
+  row.querySelector('.f-test').addEventListener('click', () => {
+    testFieldGeneric({
+      selector: row.querySelector('.f-selector').value.trim(),
+      label: row.querySelector('.f-label').value.trim(),
+      type: row.querySelector('.f-type').value
+    });
+  });
+  row.querySelector('.f-pick').addEventListener('click', () => {
+    startPickTarget({ id: `row_${Math.random()}`, kind: 'fieldRow', row }, row.querySelector('.f-label').value.trim() || 'ô biểu mẫu');
+  });
+  row.querySelector('.f-remove').addEventListener('click', () => {
+    if (pickingState?.row === row) stopPicking(true);
+    row.remove();
+  });
+
+  updateFieldRowMeta(row);
+  $('fieldsContainer').appendChild(row);
+}
+
+function openEditor(tpl = null, isNewDraft = false) {
+  editingId = tpl && !isNewDraft ? tpl.id : null;
+  $('formEditorTitle').textContent = editingId ? 'Chỉnh sửa biểu mẫu' : 'Tạo biểu mẫu';
+  $('tplName').value = tpl ? tpl.name : '';
+  $('tplUrlMatch').value = tpl ? tpl.urlMatch || '' : '';
+  $('fieldsContainer').innerHTML = '';
+
+  const fields = tpl?.fields?.length ? tpl.fields : [{ selector: '', label: '', type: 'text', value: '', delayMs: 0 }];
+  fields.forEach(addFieldRow);
+
+  $('manageHeader').classList.add('hidden');
+  $('templateList').classList.add('hidden');
+  $('editorView').classList.remove('hidden');
+}
+
+function closeEditor() {
+  if (pickingState) stopPicking(true);
+  editingId = null;
+  $('editorView').classList.add('hidden');
+  $('manageHeader').classList.remove('hidden');
+  $('templateList').classList.remove('hidden');
+  if (comboReturnDraft) resumeComboAfterSubEdit();
+}
+
+async function handleSave() {
+  if (pickingState) await stopPicking(true);
+  const name = $('tplName').value.trim();
+  const urlMatch = $('tplUrlMatch').value.trim();
+  if (!name) return setStatus('Hãy đặt tên cho biểu mẫu.', 'err');
+
+  const fields = Array.from($('fieldsContainer').querySelectorAll('.field-item'))
+    .map((row) => ({
+      selector: row.querySelector('.f-selector').value.trim(),
+      label: row.querySelector('.f-label').value.trim(),
+      type: row.querySelector('.f-type').value,
+      delayMs: Math.max(0, Number(row.querySelector('.f-delay').value) || 0),
+      value: row.querySelector('.f-value').value
+    }))
+    .filter((f) => f.selector || f.label);
+
+  if (!fields.length) return setStatus('Cần ít nhất 1 mục đã chọn ô hoặc có tên.', 'err');
+
+  let savedId = editingId;
+  if (editingId) {
+    templates = templates.map((t) => (t.id === editingId ? { ...t, name, urlMatch, fields } : t));
+  } else {
+    savedId = `tpl_${Date.now()}`;
+    templates.unshift({ id: savedId, name, urlMatch, fields });
+  }
+  if (comboReturnDraft) comboReturnDraft.formId = savedId;
+
+  await saveTemplates();
+  closeEditor();
+  setStatus(`Đã lưu biểu mẫu "${name}".`, 'ok');
+}
+
+// =========================================================================
+// TAB 2 -> MÃ BỆNH ICD10
+// =========================================================================
+
+async function runCaptureIcd() {
+  if (!icdMap.benhChinh && !icdMap.benhPhu) {
+    toggleSettings(true, 'his');
+    return setStatus('Hãy kết nối 2 ô Mã bệnh trước để quét ngược từ HIS.', 'warn');
+  }
+
+  setStatus('Đang đọc mã bệnh đang chọn trên HIS...', 'idle');
+  try {
+    const results = await executeInAllFrames('captureDiagnosis', { map: icdMap });
+    const hit = results.find((r) => r.matchedFrame && (r.benhChinh || r.benhPhu));
+    if (!hit) return setStatus('Chưa thấy mã bệnh nào được chọn trên màn hình HIS này.', 'warn');
+
+    $('quickIcdChinh').value = hit.benhChinh || '';
+    $('quickIcdPhu').value = hit.benhPhu || '';
+    openIcdEditor(null, {
+      name: hit.benhChinh ? `Bộ mã ${hit.benhChinh}` : 'Bộ mã bệnh mới',
+      benhChinh: hit.benhChinh || '',
+      benhPhu: hit.benhPhu || ''
+    });
+    setStatus('Đã quét mã bệnh từ HIS. Đặt tên rồi bấm Lưu.', 'ok');
+  } catch (err) {
+    setStatus(err.message || 'Không thể đọc mã bệnh từ HIS.', 'err');
+  }
+}
+
+function renderIcdList() {
+  const keyword = $('icdSearchInput').value.trim().toLowerCase();
+  const container = $('icdList');
+  container.innerHTML = '';
+
+  const filtered = icdTemplates.filter((item) => {
+    if (!keyword) return true;
+    return `${item.name} ${item.benhChinh || ''} ${item.benhPhu || ''}`.toLowerCase().includes(keyword);
+  });
+
+  if (!filtered.length) {
+    if (keyword) {
+      container.innerHTML = `
+        <div class="empty-state">
+          <div>Không tìm thấy bộ mã bệnh phù hợp.</div>
+          <div class="empty-actions"><button type="button" class="btn-ghost btn-sm e-clear">Xóa tìm kiếm</button></div>
+        </div>`;
+      container.querySelector('.e-clear').addEventListener('click', () => clearSearchInput('icdSearchInput'));
+    } else {
+      container.innerHTML = `
+        <div class="empty-state">
+          <div>Chưa có bộ mã bệnh lưu sẵn</div>
+          <div class="empty-actions empty-cta">
+            <button type="button" class="btn-soft btn-sm e-cap">Lấy từ HIS</button>
+            <button type="button" class="btn-ghost btn-sm e-new">Tạo mới</button>
+          </div>
+        </div>`;
+      container.querySelector('.e-cap').addEventListener('click', runCaptureIcd);
+      container.querySelector('.e-new').addEventListener('click', () => openIcdEditor());
+    }
+    return;
+  }
+
+  filtered.forEach((item) => {
+    const row = document.createElement('div');
+    row.className = 'flat-row';
+    row.title = 'Bấm để điền mã bệnh lên HIS';
+    const subParts = [];
+    if (item.benhChinh) subParts.push(`<span>Chính:</span> <span class="icd-code">${escapeHtml(item.benhChinh)}</span>`);
+    if (item.benhPhu) subParts.push(`<span>Phụ: ${escapeHtml(item.benhPhu)}</span>`);
+
+    row.innerHTML = `
+      <span class="slot-num">${escapeHtml((item.benhChinh || 'ICD').slice(0, 6))}</span>
+      <div class="flat-main">
+        <div class="flat-title"><span>${escapeHtml(item.name)}</span></div>
+        <div class="flat-sub">${subParts.join('<span class="meta-sep">·</span>') || '<span>Trống</span>'}</div>
+      </div>
+      <button type="button" class="icon-btn sm act-more" title="Tùy chọn">${ICONS.more}</button>
+    `;
+
+    row.addEventListener('click', (e) => {
+      if (e.target.closest('.act-more')) return;
+      runDiagnosisFill(item.benhChinh, item.benhPhu, item.name);
+    });
+    row.querySelector('.act-more').addEventListener('click', (e) => {
+      e.stopPropagation();
+      openRowMenu(e.currentTarget, [
+        { label: 'Chỉnh sửa', icon: ICONS.edit, onClick: () => openIcdEditor(item) },
+        {
+          label: 'Tạo tương tự',
+          icon: ICONS.copy,
+          onClick: async () => {
+            const copy = { ...item, id: `icd_${Date.now()}`, name: `${item.name} (Mới)` };
+            icdTemplates.unshift(copy);
+            await saveIcdTemplates();
+            openIcdEditor(copy);
+            $('icdName').focus();
+            $('icdName').select();
+            setStatus(`Đã tạo bản tương tự "${item.name}".`, 'ok');
+          }
+        },
+        { sep: true },
+        {
+          label: 'Xóa bộ mã',
+          icon: ICONS.trash,
+          danger: true,
+          onClick: async () => {
+            if (!(await askConfirm('Xóa bộ mã bệnh', `Xóa bộ mã "${item.name}"?`))) return;
+            icdTemplates = icdTemplates.filter((x) => x.id !== item.id);
+            await saveIcdTemplates();
+            setStatus('Đã xóa bộ mã bệnh.', 'idle');
+          }
+        }
+      ]);
+    });
+    container.appendChild(row);
+  });
+}
+
+function openIcdEditor(item = null, prefill = null) {
+  if (pickingState) stopPicking(true);
+  editingIcdId = item ? item.id : null;
+  $('icdEditorTitle').textContent = editingIcdId ? 'Sửa bộ mã bệnh' : 'Lưu bộ mã bệnh';
+  $('icdName').value = item ? item.name : prefill?.name || '';
+  $('icdChinhInput').value = item ? item.benhChinh || '' : prefill?.benhChinh || '';
+  $('icdPhuInput').value = item ? item.benhPhu || '' : prefill?.benhPhu || '';
+
+  $('manageHeader').classList.add('hidden');
+  $('icdQuickBox').classList.add('hidden');
+  $('icdList').classList.add('hidden');
+  $('icdEditorView').classList.remove('hidden');
+}
+
+function closeIcdEditor() {
+  editingIcdId = null;
+  $('icdEditorView').classList.add('hidden');
+  $('manageHeader').classList.remove('hidden');
+  $('icdQuickBox').classList.remove('hidden');
+  $('icdList').classList.remove('hidden');
+  if (comboReturnDraft) resumeComboAfterSubEdit();
+}
+
+async function handleIcdSave() {
+  const name = $('icdName').value.trim();
+  const benhChinh = $('icdChinhInput').value.trim();
+  const benhPhu = $('icdPhuInput').value.trim();
+
+  if (!name) return setStatus('Hãy đặt tên cho bộ mã bệnh.', 'err');
+  if (!benhChinh && !benhPhu) return setStatus('Cần nhập ít nhất Bệnh chính hoặc Bệnh phụ.', 'err');
+
+  let savedId = editingIcdId;
+  if (editingIcdId) {
+    icdTemplates = icdTemplates.map((x) => (x.id === editingIcdId ? { ...x, name, benhChinh, benhPhu } : x));
+  } else {
+    savedId = `icd_${Date.now()}`;
+    icdTemplates.unshift({ id: savedId, name, benhChinh, benhPhu });
+  }
+  if (comboReturnDraft) comboReturnDraft.icdId = savedId;
+
+  learnIcds(benhChinh, benhPhu, { [benhChinh.toUpperCase()]: name });
+  await saveIcdTemplates();
+  closeIcdEditor();
+  setStatus(`Đã lưu bộ mã "${name}".`, 'ok');
+}
+
+async function runDiagnosisFill(benhChinh, benhPhu, title = '') {
+  if (!icdMap.benhChinh && !icdMap.benhPhu) {
+    toggleSettings(true, 'his');
+    return setStatus('Cần kết nối 2 ô Mã bệnh trong Cài đặt trước khi điền.', 'warn');
+  }
+
+  setStatus(`Đang chọn mã bệnh${title ? ` "${title}"` : ''}...`, 'idle');
+  try {
+    const results = await executeInAllFrames('fillDiagnosis', {
+      map: icdMap,
+      benhChinh,
+      benhPhu,
+      overwriteSecondary: Boolean(uiPrefs.overwriteIcdPhu)
+    });
+
+    const hit = results.find((r) => r.matchedFrame);
+    if (!hit) return setStatus('Không thấy ô Bệnh chính/phụ trên trang HIS này.', 'err');
+
+    const parts = [];
+    if (hit.chinhRequested) parts.push(`Chính: ${hit.chinhOk ? 'Xong' : 'Lỗi'}`);
+    if (hit.phuTotal > 0) parts.push(`Phụ: ${hit.phuOk}/${hit.phuTotal}`);
+
+    if (hit.failed.length === 0) setStatus(`Đã chọn xong (${parts.join(' · ')})`, 'ok');
+    else setStatus(`${parts.join(' · ')} — Thiếu: ${hit.failed.join(', ')}`, 'warn');
+  } catch (err) {
+    setStatus(err.message || 'Lỗi khi chọn mã bệnh.', 'err');
+  }
+}
+
+// =========================================================================
+// TAB 2 -> ĐƠN THUỐC
+// =========================================================================
+
+async function runCaptureRx() {
+  setStatus('Đang quét bảng Toa cấp trên HIS...', 'idle');
+  try {
+    const results = await executeInAllFrames('capturePrescription', { map: rxMap });
+    const hit = results.find((r) => r.matchedFrame && r.drugs?.length > 0);
+    if (!hit) return setStatus('Chưa thấy thuốc nào trong bảng Toa cấp.', 'warn');
+
+    let capturedIcd = { benhChinh: '', benhPhu: '' };
+    if (icdMap.benhChinh || icdMap.benhPhu) {
+      const icdRes = await executeInAllFrames('captureDiagnosis', { map: icdMap });
+      const icdHit = icdRes.find((r) => r.matchedFrame && (r.benhChinh || r.benhPhu));
+      if (icdHit) capturedIcd = icdHit;
+    }
+
+    openRxEditor(
+      {
+        id: null,
+        name: capturedIcd.benhChinh ? `Đơn ${capturedIcd.benhChinh} (${hit.drugs.length} thuốc)` : `Đơn lấy từ HIS (${hit.drugs.length} thuốc)`,
+        defaultKho: hit.defaultKho || hit.drugs[0]?.kho || '',
+        benhChinh: capturedIcd.benhChinh || '',
+        benhPhu: capturedIcd.benhPhu || '',
+        loiDan: hit.loiDan || '',
+        drugs: hit.drugs
+      },
+      true
+    );
+    setStatus(`Đã quét ${hit.drugs.length} thuốc từ HIS. Kiểm tra rồi bấm Lưu đơn.`, 'ok');
+  } catch (err) {
+    setStatus(err.message || 'Không thể quét toa thuốc trên HIS.', 'err');
+  }
+}
+
+function renderRxList() {
+  const keyword = $('rxSearchInput').value.trim().toLowerCase();
+  const container = $('rxList');
+  container.innerHTML = '';
+
+  const filtered = rxTemplates.filter((rx) => {
+    if (!keyword) return true;
+    const drugs = (rx.drugs || []).map((d) => d.thuoc).join(' ');
+    return `${rx.name} ${drugs} ${rx.benhChinh || ''}`.toLowerCase().includes(keyword);
+  });
+
+  if (!filtered.length) {
+    if (keyword) {
+      container.innerHTML = `
+        <div class="empty-state">
+          <div>Không tìm thấy đơn thuốc phù hợp.</div>
+          <div class="empty-actions"><button type="button" class="btn-ghost btn-sm e-clear">Xóa tìm kiếm</button></div>
+        </div>`;
+      container.querySelector('.e-clear').addEventListener('click', () => clearSearchInput('rxSearchInput'));
+    } else {
+      container.innerHTML = `
+        <div class="empty-state">
+          <div>Chưa có đơn thuốc mẫu nào</div>
+          <div class="empty-actions empty-cta">
+            <button type="button" class="btn-soft btn-sm e-cap">Lấy từ HIS</button>
+            <button type="button" class="btn-ghost btn-sm e-new">Đơn mới</button>
+          </div>
+        </div>`;
+      container.querySelector('.e-cap').addEventListener('click', runCaptureRx);
+      container.querySelector('.e-new').addEventListener('click', () => openRxEditor());
+    }
+    return;
+  }
+
+  filtered.forEach((rx) => {
+    const row = document.createElement('div');
+    row.className = 'flat-row';
+    row.title = 'Bấm để tự động kê đơn này lên HIS';
+
+    const preview = (rx.drugs || []).slice(0, 2).map((d) => d.thuoc).join(', ');
+    const more = (rx.drugs || []).length > 2 ? '…' : '';
+    const subParts = [`<span>${(rx.drugs || []).length} thuốc</span>`];
+    if (rx.benhChinh) subParts.push(`<span class="icd-code">${escapeHtml(rx.benhChinh)}</span>`);
+    if (preview) subParts.push(`<span>${escapeHtml(preview + more)}</span>`);
+
+    row.innerHTML = `
+      <span class="slot-num">${(rx.drugs || []).length}</span>
+      <div class="flat-main">
+        <div class="flat-title"><span>${escapeHtml(rx.name)}</span></div>
+        <div class="flat-sub">${subParts.join('<span class="meta-sep">·</span>')}</div>
+      </div>
+      <button type="button" class="icon-btn sm act-more" title="Tùy chọn">${ICONS.more}</button>
+    `;
+
+    row.addEventListener('click', (e) => {
+      if (e.target.closest('.act-more')) return;
+      runPrescription(rx);
+    });
+    row.querySelector('.act-more').addEventListener('click', (e) => {
+      e.stopPropagation();
+      openRowMenu(e.currentTarget, [
+        { label: 'Chỉnh sửa', icon: ICONS.edit, onClick: () => openRxEditor(rx) },
+        {
+          label: 'Tạo tương tự',
+          icon: ICONS.copy,
+          onClick: async () => {
+            const copy = JSON.parse(JSON.stringify(rx));
+            copy.id = `rx_${Date.now()}`;
+            copy.name = `${rx.name} (Mới)`;
+            rxTemplates.unshift(copy);
+            await saveRxTemplates();
+            openRxEditor(copy);
+            $('rxName').focus();
+            $('rxName').select();
+            setStatus(`Đã tạo bản tương tự đơn "${rx.name}".`, 'ok');
+          }
+        },
+        { sep: true },
+        {
+          label: 'Xóa đơn thuốc',
+          icon: ICONS.trash,
+          danger: true,
+          onClick: async () => {
+            if (!(await askConfirm('Xóa đơn thuốc', `Xóa đơn thuốc "${rx.name}"?`))) return;
+            rxTemplates = rxTemplates.filter((item) => item.id !== rx.id);
+            await saveRxTemplates();
+            setStatus('Đã xóa đơn thuốc.', 'idle');
+          }
+        }
+      ]);
+    });
+    container.appendChild(row);
+  });
+}
+
+function updateDrugExtraIndicator(card) {
+  const defaultKho = $('rxDefaultKho').value.trim();
+  const kho = card.querySelector('.d-kho').value.trim();
+  const hasExtra = Boolean(
+    (kho && kho !== defaultKho) ||
+    card.querySelector('.d-lieulan').value.trim() ||
+    card.querySelector('.d-solan').value.trim() ||
+    card.querySelector('.d-lieudung').value.trim() ||
+    card.querySelector('.d-cachdung').value.trim()
+  );
+  card.querySelector('.drug-toggle').classList.toggle('has-extra', hasExtra);
+}
+
+function addDrugRow(drug = {}) {
+  const defaultKho = drug.kho ?? $('rxDefaultKho').value.trim();
+  const card = document.createElement('div');
+  card.className = 'drug-item';
+  card.innerHTML = `
+    <div class="drug-main-row">
+      ${ICONS.drag}
+      <input type="text" class="d-thuoc" list="dlDrugCatalog" placeholder="Mã hoặc tên thuốc *" value="${escapeAttr(drug.thuoc || '')}" />
+      <input type="text" class="d-sl" placeholder="SL" title="Số lượng" value="${escapeAttr(drug.soLuong || '')}" />
+      <input type="text" class="d-songay" placeholder="Ngày" title="Số ngày" value="${escapeAttr(drug.soNgay || '')}" />
+      <button type="button" class="icon-btn sm drug-toggle" title="Mở rộng chỉnh Kho, Liều dùng, Cách dùng">${ICONS.chevDown}</button>
+      <button type="button" class="icon-btn sm danger d-del" title="Xóa thuốc">${ICONS.close}</button>
+    </div>
+
+    <div class="drug-extra hidden">
+      <div class="drug-extra-top">
+        <div class="input-group">
+          <label class="input-label">Kho</label>
+          <input type="text" class="d-kho" placeholder="KBH" value="${escapeAttr(defaultKho || '')}" />
+        </div>
+        <div class="input-group">
+          <label class="input-label">Liều/lần</label>
+          <input type="text" class="d-lieulan" placeholder="-" value="${escapeAttr(drug.lieuLan || '')}" />
+        </div>
+        <div class="input-group">
+          <label class="input-label">Số lần</label>
+          <input type="text" class="d-solan" placeholder="-" value="${escapeAttr(drug.soLan || '')}" />
+        </div>
+      </div>
+      <div class="grid-2">
+        <input type="text" class="d-lieudung" placeholder="Liều dùng riêng (trống = tự tính)" value="${escapeAttr(drug.lieuDung || '')}" />
+        <input type="text" class="d-cachdung" placeholder="Cách dùng riêng (trống = mặc định)" value="${escapeAttr(drug.cachDung || '')}" />
+      </div>
+    </div>
+  `;
+
+  const extraBox = card.querySelector('.drug-extra');
+  card.querySelector('.drug-toggle').addEventListener('click', () => {
+    const isNowHidden = extraBox.classList.toggle('hidden');
+    card.classList.toggle('expanded', !isNowHidden);
+  });
+
+  card.querySelector('.d-del').addEventListener('click', () => card.remove());
+
+  ['.d-kho', '.d-lieulan', '.d-solan', '.d-lieudung', '.d-cachdung'].forEach((sel) => {
+    card.querySelector(sel).addEventListener('input', () => updateDrugExtraIndicator(card));
+  });
+
+  const thuocInput = card.querySelector('.d-thuoc');
+  const applyLearnedDrug = () => {
+    const val = thuocInput.value.trim().toLowerCase();
+    const matched = catalog.drugs.find((d) => String(d.thuoc || '').toLowerCase() === val);
+    if (!matched) return;
+    const fillIfEmpty = (sel, v) => {
+      const inp = card.querySelector(sel);
+      if (inp && !inp.value.trim() && v) inp.value = v;
+    };
+    fillIfEmpty('.d-kho', matched.kho);
+    fillIfEmpty('.d-sl', matched.soLuong);
+    fillIfEmpty('.d-lieulan', matched.lieuLan);
+    fillIfEmpty('.d-solan', matched.soLan);
+    fillIfEmpty('.d-songay', matched.soNgay);
+    fillIfEmpty('.d-lieudung', matched.lieuDung);
+    fillIfEmpty('.d-cachdung', matched.cachDung);
+    updateDrugExtraIndicator(card);
+  };
+  thuocInput.addEventListener('change', applyLearnedDrug);
+  thuocInput.addEventListener('input', applyLearnedDrug);
+
+  updateDrugExtraIndicator(card);
+  $('rxDrugsContainer').appendChild(card);
+}
+
+function openRxEditor(rx = null, isNewDraft = false) {
+  if (pickingState) stopPicking(true);
+  editingRxId = rx && !isNewDraft ? rx.id : null;
+  $('rxEditorTitle').textContent = editingRxId ? 'Chỉnh sửa đơn thuốc' : 'Tạo đơn thuốc';
+
+  $('rxName').value = rx ? rx.name : '';
+  $('rxDefaultKho').value = rx ? rx.defaultKho || '' : '';
+  $('rxIcdChinh').value = rx ? rx.benhChinh || '' : '';
+  $('rxIcdPhu').value = rx ? rx.benhPhu || '' : '';
+  $('rxLoiDan').value = rx ? rx.loiDan || '' : '';
+  $('rxDrugsContainer').innerHTML = '';
+
+  const drugs = rx?.drugs?.length ? rx.drugs : [{}];
+  drugs.forEach(addDrugRow);
+
+  $('manageHeader').classList.add('hidden');
+  $('rxList').classList.add('hidden');
+  $('rxEditorView').classList.remove('hidden');
+}
+
+function closeRxEditor() {
+  editingRxId = null;
+  $('rxEditorView').classList.add('hidden');
+  $('manageHeader').classList.remove('hidden');
+  $('rxList').classList.remove('hidden');
+  if (comboReturnDraft) resumeComboAfterSubEdit();
+}
+
+async function handleRxSave() {
+  const name = $('rxName').value.trim();
+  const defaultKho = $('rxDefaultKho').value.trim();
+  const benhChinh = $('rxIcdChinh').value.trim();
+  const benhPhu = $('rxIcdPhu').value.trim();
+  const loiDan = $('rxLoiDan').value.trim();
+  if (!name) return setStatus('Hãy đặt tên cho đơn thuốc.', 'err');
+
+  const drugs = Array.from($('rxDrugsContainer').querySelectorAll('.drug-item'))
+    .map((card) => ({
+      kho: card.querySelector('.d-kho').value.trim() || defaultKho,
+      thuoc: card.querySelector('.d-thuoc').value.trim(),
+      soLuong: card.querySelector('.d-sl').value.trim(),
+      lieuLan: card.querySelector('.d-lieulan').value.trim(),
+      soLan: card.querySelector('.d-solan').value.trim(),
+      soNgay: card.querySelector('.d-songay').value.trim(),
+      lieuDung: card.querySelector('.d-lieudung').value.trim(),
+      cachDung: card.querySelector('.d-cachdung').value.trim()
+    }))
+    .filter((d) => d.thuoc);
+
+  if (!drugs.length) return setStatus('Cần ít nhất 1 dòng có Mã hoặc Tên thuốc.', 'err');
+
+  let savedId = editingRxId;
+  if (editingRxId) {
+    rxTemplates = rxTemplates.map((r) =>
+      r.id === editingRxId ? { ...r, name, defaultKho, benhChinh, benhPhu, loiDan, drugs } : r
+    );
+  } else {
+    savedId = `rx_${Date.now()}`;
+    rxTemplates.unshift({ id: savedId, name, defaultKho, benhChinh, benhPhu, loiDan, drugs });
+  }
+  if (comboReturnDraft) comboReturnDraft.rxId = savedId;
+
+  learnDrugs(drugs);
+  if (benhChinh || benhPhu) learnIcds(benhChinh, benhPhu);
+  await saveRxTemplates();
+  closeRxEditor();
+  setStatus(`Đã lưu đơn "${name}" (${drugs.length} thuốc).`, 'ok');
+}
+
+async function runPrescription(rx) {
+  if (!rxMap.thuoc || !rxMap.btnChon) {
+    toggleSettings(true, 'his');
+    return setStatus('Cần kết nối Ô Thuốc và Nút Chọn trong Cài đặt trước khi kê đơn.', 'warn');
+  }
+
+  setRunBanner(true, `Đang kê "${rx.name}" (${rx.drugs.length} thuốc)...`, 'rx');
+  try {
+    if ((rx.benhChinh || rx.benhPhu) && (icdMap.benhChinh || icdMap.benhPhu)) {
+      await executeInAllFrames('fillDiagnosis', {
+        map: icdMap,
+        benhChinh: rx.benhChinh || '',
+        benhPhu: rx.benhPhu || '',
+        overwriteSecondary: Boolean(uiPrefs.overwriteIcdPhu)
+      });
+    }
+
+    const results = await executeInAllFrames('fillPrescription', {
+      map: rxMap,
+      drugs: rx.drugs,
+      loiDan: rx.loiDan || ''
+    });
+
+    const activeFrame = results.find((r) => r.matchedFrame);
+    if (!activeFrame) return setStatus('Không thấy khung Kê đơn trên màn hình HIS này.', 'err');
+
+    const { success, total, failed = [], aborted } = activeFrame;
+    if (aborted) setStatus(`Đã dừng kê đơn (${success}/${total} thuốc).`, 'warn');
+    else if (failed.length === 0) setStatus(`Kê thành công ${success}/${total} thuốc.`, 'ok');
+    else setStatus(`Xong ${success}/${total} thuốc — Lỗi: ${failed[0]}`, 'warn');
+  } catch (err) {
+    setStatus(err.message || 'Lỗi khi chạy kê đơn.', 'err');
+  } finally {
+    setRunBanner(false);
+  }
+}
+
+// =========================================================================
+// TRANG CÀI ĐẶT: KẾT NỐI Ô HIS
+// =========================================================================
+
+function buildHisMapRow(item, mapObj, saveFn, kind, showTech) {
+  const val = (mapObj[item.key] || '').trim();
+  const row = document.createElement('div');
+  row.className = 'map-row';
+  row.innerHTML = `
+    <div class="map-row-main">
+      <div class="map-name">
+        <span class="dot ${val ? 'ok' : item.required ? 'warn' : ''}"></span>
+        <span>${item.label}${item.required ? ' *' : ''}</span>
+      </div>
+      <div class="row-gap">
+        <button type="button" class="btn-soft btn-sm m-pick">${val ? 'Đổi' : 'Chọn'}</button>
+        <button type="button" class="icon-btn sm m-test" title="Kiểm tra trên HIS">${ICONS.eye}</button>
+      </div>
+    </div>
+    <input type="text" class="map-selector-input${showTech ? '' : ' hidden'}" value="${escapeAttr(val)}" placeholder="CSS Selector" />
+  `;
+
+  const inputEl = row.querySelector('.map-selector-input');
+  inputEl.addEventListener('change', () => {
+    mapObj[item.key] = inputEl.value.trim();
+    saveFn();
+  });
+  row.querySelector('.m-test').addEventListener('click', () => {
+    testFieldGeneric({ selector: val, label: item.label, type: item.type });
+  });
+  row.querySelector('.m-pick').addEventListener('click', () => {
+    startPickTarget({ id: `${kind}_${item.key}`, kind, key: item.key, fieldLabel: item.label }, item.label);
+  });
+
+  return row;
+}
+
+function renderHisMappings() {
+  const showTech = Boolean($('chkShowTech')?.checked);
+  const coreBox = $('coreHisMapList');
+  const extraBox = $('extraHisMapList');
+  if (!coreBox || !extraBox) return;
+
+  coreBox.innerHTML = '';
+  extraBox.innerHTML = '';
+
+  const coreRxKeys = new Set(['thuoc', 'btnChon']);
+
+  ICD_MAP_FIELDS.forEach((item) => {
+    coreBox.appendChild(buildHisMapRow(item, icdMap, saveIcdMap, 'icdMap', showTech));
+  });
+  RX_MAP_FIELDS.filter((f) => coreRxKeys.has(f.key)).forEach((item) => {
+    coreBox.appendChild(buildHisMapRow(item, rxMap, saveRxMap, 'rxMap', showTech));
+  });
+
+  const extraRx = RX_MAP_FIELDS.filter((f) => !coreRxKeys.has(f.key));
+  extraRx.forEach((item) => {
+    extraBox.appendChild(buildHisMapRow(item, rxMap, saveRxMap, 'rxMap', showTech));
+  });
+
+  const hasTabBtn = Boolean(comboConfig.rxTabBtn?.trim());
+  if ($('comboTabDot')) $('comboTabDot').className = `dot ${hasTabBtn ? 'ok' : ''}`;
+  if ($('comboTabDelay')) $('comboTabDelay').value = Number(comboConfig.tabDelayMs) || 600;
+
+  const extraFilled = extraRx.filter((f) => (rxMap[f.key] || '').trim()).length + (hasTabBtn ? 1 : 0);
+  const extraTotal = extraRx.length + 1;
+  if ($('extraHisCount')) {
+    $('extraHisCount').textContent = `${extraFilled}/${extraTotal}`;
+    $('extraHisCount').className = `state-text ${extraFilled > 0 ? 'ok' : ''}`;
+  }
+
+  updateHisWarningBadge();
+}
+
+function updateHisWarningBadge() {
+  const missing = [];
+  if (!icdMap.benhChinh?.trim()) missing.push('Bệnh chính');
+  if (!rxMap.thuoc?.trim() || !rxMap.btnChon?.trim()) missing.push('Khung Kê đơn');
+
+  const needSetup = missing.length > 0;
+  const gearBtn = $('btnOpenSettings');
+  const hisTabBtn = $('settingsTabs')?.querySelector('button[data-stab="his"]');
+
+  if (gearBtn) {
+    gearBtn.classList.toggle('has-warn-dot', needSetup);
+    gearBtn.title = needSetup
+      ? `Chưa nối ô HIS (${missing.join(', ')}) — bấm để thiết lập`
+      : 'Cài đặt, Kết nối ô HIS & Đồng bộ';
+  }
+  if (hisTabBtn) {
+    hisTabBtn.classList.toggle('has-warn-dot', needSetup);
+  }
+}
+  
+// =========================================================================
+// SAO LƯU / KHÔI PHỤC JSON
+// =========================================================================
+
+function exportJson() {
+  const payload = { version: 8, ...buildCloudPayload() };
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `his-autofill-${syncCfg.workspace}.json`;
+  a.click();
+  URL.revokeObjectURL(url);
+  setStatus('Đã xuất file JSON sao lưu.', 'ok');
+}
+
+function importJson(file) {
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = async (e) => {
+    try {
+      const parsed = JSON.parse(e.target.result);
+      if (Array.isArray(parsed)) {
+        templates = parsed;
+        await saveTemplates();
+        setStatus(`Đã nhập ${parsed.length} biểu mẫu.`, 'ok');
+      } else if (parsed && typeof parsed === 'object') {
+        if (Array.isArray(parsed.combos)) combos = parsed.combos;
+        if (parsed.comboConfig && typeof parsed.comboConfig === 'object') {
+          comboConfig = { rxTabBtn: '', tabDelayMs: 600, ...parsed.comboConfig };
+        }
+        if (Array.isArray(parsed.templates)) templates = parsed.templates;
+        if (Array.isArray(parsed.icdTemplates)) icdTemplates = parsed.icdTemplates;
+        if (parsed.icdMap && typeof parsed.icdMap === 'object') icdMap = parsed.icdMap;
+        if (Array.isArray(parsed.rxTemplates)) rxTemplates = parsed.rxTemplates;
+        if (parsed.rxMap && typeof parsed.rxMap === 'object') rxMap = parsed.rxMap;
+        if (parsed.uiPrefs && typeof parsed.uiPrefs === 'object') uiPrefs = { ...uiPrefs, ...parsed.uiPrefs };
+        if (parsed.catalog && typeof parsed.catalog === 'object') {
+          catalog = {
+            drugs: Array.isArray(parsed.catalog.drugs) ? parsed.catalog.drugs : [],
+            icds: Array.isArray(parsed.catalog.icds) ? parsed.catalog.icds : []
+          };
+        }
+
+        await chrome.storage.local.set({
+          [STORAGE_KEYS.combos]: combos,
+          [STORAGE_KEYS.comboConfig]: comboConfig,
+          [STORAGE_KEYS.templates]: templates,
+          [STORAGE_KEYS.icdTemplates]: icdTemplates,
+          [STORAGE_KEYS.icdMap]: icdMap,
+          [STORAGE_KEYS.rxTemplates]: rxTemplates,
+          [STORAGE_KEYS.rxMap]: rxMap,
+          [STORAGE_KEYS.uiPrefs]: uiPrefs,
+          [STORAGE_KEYS.catalog]: catalog
+        });
+
+        renderAllViews();
+        scheduleCloudPush();
+        setStatus(`Đã khôi phục ${combos.length} kịch bản, ${rxTemplates.length} đơn thuốc.`, 'ok');
+      } else {
+        throw new Error();
+      }
+    } catch {
+      setStatus('File không đúng định dạng JSON.', 'err');
+    }
+  };
+  reader.readAsText(file);
+}
+
+// =========================================================================
+// GẮN SỰ KIỆN GIAO DIỆN
+// =========================================================================
+
+$('btnOpenSettings').addEventListener('click', () => toggleSettings());
+$('headerSyncPill').addEventListener('click', () => toggleSettings(true, 'data'));
+$('btnCloseSettings').addEventListener('click', () => toggleSettings(false));
+
+$('mainTabs').addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-tab]');
+  if (btn) switchTab(btn.dataset.tab);
+});
+
+$('subTabs').addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-sub]');
+  if (btn) switchSubTab(btn.dataset.sub);
+});
+
+$('settingsTabs').addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-stab]');
+  if (btn) switchSettingsTab(btn.dataset.stab);
+});
+
+// Banners
+$('btnSkipPick').addEventListener('click', () => advanceWizardStep(true));
+$('btnCancelPick').addEventListener('click', () => stopPicking());
+$('btnRecStop').addEventListener('click', stopLiveRecAndReview);
+$('btnRecCancel').addEventListener('click', cancelLiveRec);
+$('btnStopRun').addEventListener('click', async () => {
+  if (currentRunSource === 'combo') {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (tab?.id) chrome.runtime.sendMessage({ type: 'HIS_STOP_COMBO', tabId: tab.id });
+  } else {
+    try {
+      await executeInAllFrames('stopPrescription');
+    } catch {}
+  }
+  setStatus('Đang dừng...', 'warn');
+});
+
+// Tab 1: Chạy nhanh
+$('comboSearchInput').addEventListener('input', renderComboList);
+$('btnNewMenu').addEventListener('click', (e) => {
+  e.stopPropagation();
+  const menu = $('newComboMenu');
+  if (!menu.classList.contains('hidden')) return closeAllPopovers();
+  closeAllPopovers();
+  positionPopover(menu, e.currentTarget);
+});
+$('btnQuickSaveCase').addEventListener('click', () => runCaptureCase());
+$('menuRecCase').addEventListener('click', startLiveRec);
+$('menuManualCombo').addEventListener('click', () => openComboEditor());
+
+$('btnCaseCancel').addEventListener('click', closeCaseCaptureView);
+$('btnCaseCancel2').addEventListener('click', closeCaseCaptureView);
+$('btnCaseSave').addEventListener('click', handleCaseSave);
+
+$('btnComboCancel').addEventListener('click', closeComboEditor);
+$('btnComboCancel2').addEventListener('click', closeComboEditor);
+$('btnComboSave').addEventListener('click', handleComboSave);
+['comboFormSelect', 'comboIcdSelect', 'comboRxSelect'].forEach((id) => {
+  $(id).addEventListener('change', syncComboQuickEditBtns);
+});
+$('btnQuickEditForm').addEventListener('click', () => openQuickSubEditor('form'));
+$('btnQuickEditIcd').addEventListener('click', () => openQuickSubEditor('icd'));
+$('btnQuickEditRx').addEventListener('click', () => openQuickSubEditor('rx'));
+
+// Tab 2: Biểu mẫu
+$('searchInput').addEventListener('input', renderList);
+$('btnCapture').addEventListener('click', runCaptureForm);
+$('btnAddForm').addEventListener('click', () => openEditor());
+$('btnUndo').addEventListener('click', runUndo);
+$('btnMultiPick').addEventListener('click', () => {
+  startPickTarget({ id: 'multi_fields', kind: 'multiField', multi: true, count: 0 }, 'nhiều ô biểu mẫu');
+});
+$('btnAddField').addEventListener('click', () => addFieldRow());
+$('btnCancel').addEventListener('click', closeEditor);
+$('btnCancel2').addEventListener('click', closeEditor);
+$('btnSave').addEventListener('click', handleSave);
+$('btnGrabUrl').addEventListener('click', async () => {
+  await refreshCurrentContext();
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  $('tplUrlMatch').value = extractUrlHint(tab?.url || '');
+});
+
+// Tab 2: Mã bệnh
+$('icdSearchInput').addEventListener('input', renderIcdList);
+$('btnCaptureIcd').addEventListener('click', runCaptureIcd);
+$('btnAddIcd').addEventListener('click', () => openIcdEditor());
+$('quickIcdPhu').addEventListener('input', (e) => updateMultiIcdDatalist(e.target.value));
+$('btnQuickFillIcd').addEventListener('click', () => {
+  const chinh = $('quickIcdChinh').value.trim();
+  const phu = $('quickIcdPhu').value.trim();
+  if (!chinh && !phu) return setStatus('Nhập ít nhất 1 mã Bệnh chính hoặc Bệnh phụ.', 'warn');
+  runDiagnosisFill(chinh, phu);
+});
+$('btnQuickSaveIcd').addEventListener('click', () => {
+  openIcdEditor(null, {
+    benhChinh: $('quickIcdChinh').value.trim(),
+    benhPhu: $('quickIcdPhu').value.trim()
+  });
+});
+$('btnIcdCancel').addEventListener('click', closeIcdEditor);
+$('btnIcdCancel2').addEventListener('click', closeIcdEditor);
+$('btnIcdSave').addEventListener('click', handleIcdSave);
+
+// Tab 2: Đơn thuốc
+$('rxSearchInput').addEventListener('input', renderRxList);
+$('btnCaptureRx').addEventListener('click', runCaptureRx);
+$('btnNewRx').addEventListener('click', () => openRxEditor());
+$('rxIcdPhu').addEventListener('input', (e) => updateMultiIcdDatalist(e.target.value));
+$('btnAddDrug').addEventListener('click', () => addDrugRow());
+$('btnRxCancel').addEventListener('click', closeRxEditor);
+$('btnRxCancel2').addEventListener('click', closeRxEditor);
+$('btnRxSave').addEventListener('click', handleRxSave);
+// Bản nối HIS dùng chung toàn viện
+$('btnPullGlobalMap').addEventListener('click', () => pullGlobalMap({ force: true, showFeedback: true }));
+$('btnPushGlobalMap').addEventListener('click', pushGlobalMap);
+// Cài đặt
+$('btnGuidedIcd').addEventListener('click', () => startGuidedSetup('icd'));
+$('btnGuidedRx').addEventListener('click', () => startGuidedSetup('rx'));
+
+$('chkFloatBar').addEventListener('change', async () => {
+  uiPrefs.floatingBar = $('chkFloatBar').checked;
+  await saveUiPrefs();
+  try {
+    await executeInAllFrames('setFloatingRunning', false);
+  } catch {}
+  setStatus(uiPrefs.floatingBar ? 'Đã bật Thanh nổi trên HIS.' : 'Đã tắt Thanh nổi.', 'ok');
+});
+
+$('chkReadOnly').addEventListener('change', () => {
+  const locked = $('chkReadOnly').checked;
+  localStorage.setItem('his_af_locked', locked ? '1' : '0');
+  applyLockMode();
+  setStatus(locked ? 'Đã bật chế độ Khóa chỉnh sửa (chỉ bấm chạy).' : 'Đã mở khóa chỉnh sửa.', 'ok');
+});
+
+$('modeSwitch').addEventListener('click', async (e) => {
+  const btn = e.target.closest('button[data-mode]');
+  if (!btn) return;
+  uiPrefs.fillMode = btn.dataset.mode;
+  await saveUiPrefs();
+});
+
+$('chkOverwriteIcdPhu').addEventListener('change', async () => {
+  uiPrefs.overwriteIcdPhu = $('chkOverwriteIcdPhu').checked;
+  await saveUiPrefs();
+});
+
+$('chkShowTech').addEventListener('change', renderHisMappings);
+
+$('btnPickRxTab').addEventListener('click', () => {
+  startPickTarget({ id: 'combo_rx_tab', kind: 'comboTabBtn' }, 'nút chuyển tab Kê đơn');
+});
+$('btnTestRxTab').addEventListener('click', () => {
+  testFieldGeneric({ selector: comboConfig.rxTabBtn, label: 'Kê đơn', type: 'click' });
+});
+$('btnClearRxTab').addEventListener('click', () => {
+  comboConfig.rxTabBtn = '';
+  saveComboConfig();
+  setStatus('Đã xóa kết nối nút chuyển tab.', 'idle');
+});
+$('comboTabDelay').addEventListener('change', () => {
+  comboConfig.tabDelayMs = Math.max(100, Number($('comboTabDelay').value) || 600);
+  saveComboConfig();
+});
+
+// Đồng bộ Firebase
+$('chkSyncEnabled').addEventListener('change', async () => {
+  syncCfg = await window.HisFirebaseSync.saveSyncConfig({
+    enabled: $('chkSyncEnabled').checked,
+    workspace: $('syncWorkspace').value,
+    dbUrl: $('syncDbUrl').value
+  });
+  await initRealtimeSync();
+  setStatus(syncCfg.enabled ? `Đã bật đồng bộ (nhóm: ${syncCfg.workspace}).` : 'Đã tắt đồng bộ đám mây.', 'ok');
+});
+
+$('btnSyncApply').addEventListener('click', async () => {
+  syncCfg = await window.HisFirebaseSync.saveSyncConfig({
+    enabled: $('chkSyncEnabled').checked,
+    workspace: $('syncWorkspace').value,
+    dbUrl: $('syncDbUrl').value
+  });
+  await initRealtimeSync();
+  setStatus(`Đã đổi sang nhóm đồng bộ "${syncCfg.workspace}".`, 'ok');
+});
+
+$('btnSyncPull').addEventListener('click', async () => {
+  syncCfg = await window.HisFirebaseSync.saveSyncConfig({
+    enabled: $('chkSyncEnabled').checked,
+    workspace: $('syncWorkspace').value,
+    dbUrl: $('syncDbUrl').value
+  });
+  try {
+    const remote = await window.HisFirebaseSync.pull(syncCfg);
+    if (!remote) return setStatus(`Nhóm "${syncCfg.workspace}" trên Firebase đang trống.`, 'warn');
+    await applyRemoteState(remote, true);
+  } catch (err) {
+    setStatus(err.message || 'Lỗi tải từ Firebase.', 'err');
+  }
+});
+
+$('btnSyncPush').addEventListener('click', async () => {
+  syncCfg = await window.HisFirebaseSync.saveSyncConfig({
+    enabled: $('chkSyncEnabled').checked,
+    workspace: $('syncWorkspace').value,
+    dbUrl: $('syncDbUrl').value
+  });
+  await pushToCloudNow(true);
+});
+
+// Sao lưu JSON
+$('btnExport').addEventListener('click', exportJson);
+$('btnImport').addEventListener('click', () => $('fileImport').click());
+$('fileImport').addEventListener('change', (e) => {
+  importJson(e.target.files[0]);
+  e.target.value = '';
+});
+
+window.addEventListener('beforeunload', () => {
+  window.HisFirebaseSync.unsubscribe();
+});
+// Theme, Mật độ & Modal xác nhận
+$('themeSwitch').addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-theme]');
+  if (!btn) return;
+  localStorage.setItem('his_af_theme', btn.dataset.theme);
+  applyDisplayPrefs();
+});
+
+$('densitySwitch').addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-density]');
+  if (!btn) return;
+  localStorage.setItem('his_af_density', btn.dataset.density);
+  applyDisplayPrefs();
+});
+
+$('btnConfirmCancel').addEventListener('click', () => closeConfirmModal(false));
+$('btnConfirmOk').addEventListener('click', () => closeConfirmModal(true));
+$('confirmModal').addEventListener('click', (e) => {
+  if (e.target === $('confirmModal')) closeConfirmModal(false);
+});
+
+applyDisplayPrefs();
+initClearableSearchInputs();
+enableDragSort($('fieldsContainer'), '.field-item');
+enableDragSort($('rxDrugsContainer'), '.drug-item');
+loadAllData();
+initClearableSearchInputs();
+enableDragSort($('fieldsContainer'), '.field-item');
+enableDragSort($('rxDrugsContainer'), '.drug-item');
+loadAllData();
