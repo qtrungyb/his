@@ -10,7 +10,8 @@ const STORAGE_KEYS = {
   rxMap: 'his_autofill_rx_map_v1',
   uiPrefs: 'his_autofill_ui_prefs_v1',
   catalog: 'his_autofill_catalog_v1',
-  recSession: 'his_autofill_rec_session_v1'
+  recSession: 'his_autofill_rec_session_v1',
+  auth: 'his_autofill_auth_v1'
 };
 
 const activeRuns = new Map();
@@ -20,25 +21,76 @@ chrome.sidePanel
   .setPanelBehavior({ openPanelOnActionClick: true })
   .catch((err) => console.error('SidePanel error:', err));
 
-// Kéo bản mới nhất từ Firebase khi khởi động trình duyệt / cài đặt Extension
+// Kéo bản mới nhất từ Firebase khi khởi động trình duyệt (KHÔNG ghi đè xóa kết nối HIS cục bộ)
 async function syncFromCloudInBackground() {
   try {
     const cfg = await self.HisFirebaseSync.getSyncConfig();
     if (!cfg.enabled) return;
-    const remote = await self.HisFirebaseSync.pull(cfg);
-    if (!remote) return;
 
-    await chrome.storage.local.set({
-      [STORAGE_KEYS.combos]: remote.combos,
-      [STORAGE_KEYS.comboConfig]: remote.comboConfig,
-      [STORAGE_KEYS.templates]: remote.templates,
-      [STORAGE_KEYS.icdTemplates]: remote.icdTemplates,
-      [STORAGE_KEYS.icdMap]: remote.icdMap,
-      [STORAGE_KEYS.rxTemplates]: remote.rxTemplates,
-      [STORAGE_KEYS.rxMap]: remote.rxMap,
-      [STORAGE_KEYS.uiPrefs]: remote.uiPrefs,
-      [STORAGE_KEYS.catalog]: remote.catalog || { drugs: [], icds: [] }
+    const session = await self.HisFirebaseSync.getAuthSession();
+    if (!session?.uid) return;
+
+    const localData = await chrome.storage.local.get([
+      STORAGE_KEYS.icdMap,
+      STORAGE_KEYS.rxMap,
+      STORAGE_KEYS.comboConfig
+    ]);
+    const nextIcdMap = { ...(localData[STORAGE_KEYS.icdMap] || {}) };
+    const nextRxMap = { ...(localData[STORAGE_KEYS.rxMap] || {}) };
+    const nextComboCfg = { rxTabBtn: '', tabDelayMs: 600, ...(localData[STORAGE_KEYS.comboConfig] || {}) };
+
+    // 1. Kiểm tra hồ sơ phân quyền mới nhất bằng UID
+    const freshUser = await self.HisFirebaseSync.fetchUser(session.uid, cfg).catch(() => null);
+    if (freshUser && freshUser.active === false) {
+      await self.HisFirebaseSync.clearAuthSession();
+      await chrome.storage.local.remove([
+        STORAGE_KEYS.combos,
+        STORAGE_KEYS.templates,
+        STORAGE_KEYS.icdTemplates,
+        STORAGE_KEYS.rxTemplates,
+        STORAGE_KEYS.catalog
+      ]);
+      return;
+    }
+
+    // 2. Kéo bản nối HIS chung toàn viện (có đính kèm idToken)
+    try {
+      const gData = await self.HisFirebaseSync.pullGlobalMap(cfg);
+      if (gData && typeof gData === 'object') {
+        Object.entries(gData.icdMap || {}).forEach(([k, v]) => {
+          if (String(v || '').trim() && !String(nextIcdMap[k] || '').trim()) nextIcdMap[k] = v;
+        });
+        Object.entries(gData.rxMap || {}).forEach(([k, v]) => {
+          if (String(v || '').trim() && !String(nextRxMap[k] || '').trim()) nextRxMap[k] = v;
+        });
+      }
+    } catch {}
+
+    const toSave = {
+      [STORAGE_KEYS.icdMap]: nextIcdMap,
+      [STORAGE_KEYS.rxMap]: nextRxMap,
+      [STORAGE_KEYS.comboConfig]: nextComboCfg
+    };
+
+    // 3. Đồng bộ kho dữ liệu riêng của đúng tài khoản đang đăng nhập
+    const activeProfile = freshUser || session;
+    await self.HisFirebaseSync.saveAuthSession(activeProfile);
+    const userCfg = await self.HisFirebaseSync.saveSyncConfig({
+      ...cfg,
+      workspace: activeProfile.workspace
     });
+
+    const remote = await self.HisFirebaseSync.pull(userCfg);
+    if (remote) {
+      toSave[STORAGE_KEYS.combos] = remote.combos;
+      toSave[STORAGE_KEYS.templates] = remote.templates;
+      toSave[STORAGE_KEYS.icdTemplates] = remote.icdTemplates;
+      toSave[STORAGE_KEYS.rxTemplates] = remote.rxTemplates;
+      toSave[STORAGE_KEYS.uiPrefs] = remote.uiPrefs;
+      toSave[STORAGE_KEYS.catalog] = remote.catalog || { drugs: [], icds: [] };
+    }
+
+    await chrome.storage.local.set(toSave);
   } catch (err) {
     console.warn('Background Firebase sync skipped:', err?.message || err);
   }
@@ -52,23 +104,34 @@ function broadcastComboState(payload) {
 }
 
 async function ensureContentScript(tabId) {
-  const checkRes = await chrome.scripting.executeScript({
-    target: { tabId, allFrames: true },
-    func: () => window.__HIS_AUTOFILL__?.version === 8
-  });
+  let target = { tabId, allFrames: true };
+  let checkRes = [];
+  try {
+    checkRes = await chrome.scripting.executeScript({
+      target,
+      func: () => window.__HIS_AUTOFILL__?.version === 10
+    });
+  } catch {
+    target = { tabId, allFrames: false };
+    checkRes = await chrome.scripting.executeScript({
+      target,
+      func: () => window.__HIS_AUTOFILL__?.version === 10
+    });
+  }
 
-  if (checkRes.some((r) => !r.result)) {
+  if (!checkRes.length || checkRes.some((r) => !r.result)) {
     await chrome.scripting.executeScript({
-      target: { tabId, allFrames: true },
+      target,
       files: ['content.js']
     });
   }
+  return target;
 }
 
 async function execAllFrames(tabId, action, payload = {}) {
-  await ensureContentScript(tabId);
+  const target = await ensureContentScript(tabId);
   const results = await chrome.scripting.executeScript({
-    target: { tabId, allFrames: true },
+    target,
     func: (act, data) => window.__HIS_AUTOFILL__?.[act]?.(data),
     args: [action, payload]
   });
@@ -122,10 +185,16 @@ async function isSelectorVisibleAllFrames(tabId, selector) {
         const el = document.querySelector(sel);
         if (!el) return false;
         let visual = el;
-        if (el.tagName === 'SELECT') {
+        if (
+          el.tagName === 'SELECT' ||
+          el.type === 'hidden' ||
+          el.classList.contains('select2-offscreen') ||
+          el.classList.contains('select2-hidden-accessible')
+        ) {
           visual =
             (el.id && document.getElementById(`s2id_${el.id}`)) ||
-            (el.nextElementSibling?.classList.contains('select2-container') ? el.nextElementSibling : null) ||
+            (el.previousElementSibling?.classList?.contains('select2-container') ? el.previousElementSibling : null) ||
+            (el.nextElementSibling?.classList?.contains('select2-container') ? el.nextElementSibling : null) ||
             el.parentElement?.querySelector('.select2-container') ||
             el;
         }
@@ -141,18 +210,25 @@ async function isSelectorVisibleAllFrames(tabId, selector) {
   });
   return res.some((r) => r.result);
 }
-async function runComboOnTab(tabId, { comboId = null, slotIndex = null }) {
+async function runComboOnTab(tabId, { comboId = null, slotIndex = null, steps = null }) {
   if (!tabId) return { ok: false, msg: 'Không xác định được tab HIS.' };
   if (activeRuns.has(tabId)) return { ok: false, msg: 'Đang có kịch bản khác chạy trên tab này.' };
 
   const data = await chrome.storage.local.get(Object.values(STORAGE_KEYS));
+  const auth = data[STORAGE_KEYS.auth];
+  if (!auth?.uid) {
+    const msg = 'Vui lòng đăng nhập HIS Auto-Fill để sử dụng.';
+    await showPageToast(tabId, msg, '#d97706');
+    broadcastComboState({ running: false, msg, state: 'warn' });
+    return { ok: false, msg };
+  }
   const combos = Array.isArray(data[STORAGE_KEYS.combos]) ? data[STORAGE_KEYS.combos] : [];
   const comboConfig = { rxTabBtn: '', tabDelayMs: 600, ...(data[STORAGE_KEYS.comboConfig] || {}) };
   const templates = Array.isArray(data[STORAGE_KEYS.templates]) ? data[STORAGE_KEYS.templates] : [];
   const icdTemplates = Array.isArray(data[STORAGE_KEYS.icdTemplates]) ? data[STORAGE_KEYS.icdTemplates] : [];
-  const icdMap = data[STORAGE_KEYS.icdMap] || {};
+  let icdMap = data[STORAGE_KEYS.icdMap] || {};
   const rxTemplates = Array.isArray(data[STORAGE_KEYS.rxTemplates]) ? data[STORAGE_KEYS.rxTemplates] : [];
-  const rxMap = data[STORAGE_KEYS.rxMap] || {};
+  let rxMap = data[STORAGE_KEYS.rxMap] || {};
   const uiPrefs = { fillMode: 'skip', overwriteIcdPhu: false, ...(data[STORAGE_KEYS.uiPrefs] || {}) };
 
   let combo = null;
@@ -170,28 +246,18 @@ async function runComboOnTab(tabId, { comboId = null, slotIndex = null }) {
     return { ok: false, msg };
   }
 
-  const formObj = templates.find((t) => t.id === combo.formId);
-  const icdObj = icdTemplates.find((x) => x.id === combo.icdId);
-  const rxObj = rxTemplates.find((x) => x.id === combo.rxId);
+  const allowForm = !steps || steps.form !== false;
+  const allowIcd = !steps || steps.icd !== false;
+  const allowRx = !steps || steps.rx !== false;
+
+  const formObj = allowForm ? templates.find((t) => t.id === combo.formId) : null;
+  const icdObj = allowIcd ? icdTemplates.find((x) => x.id === combo.icdId) : null;
+  const rxObj = allowRx ? rxTemplates.find((x) => x.id === combo.rxId) : null;
   const totalSteps = [formObj, icdObj, rxObj].filter(Boolean).length;
 
   if (!totalSteps) {
     const msg = `Kịch bản "${combo.name}" chưa gắn bước nào.`;
-    await showPageToast(tabId, msg, '#f59e0b');
-    broadcastComboState({ running: false, msg, state: 'warn' });
-    return { ok: false, msg };
-  }
-
-  if (icdObj && !icdMap.benhChinh && !icdMap.benhPhu) {
-    const msg = 'Chưa kết nối ô Mã bệnh trong Side Panel.';
-    await showPageToast(tabId, msg, '#f59e0b');
-    broadcastComboState({ running: false, msg, state: 'warn' });
-    return { ok: false, msg };
-  }
-
-  if (rxObj && (!rxMap.thuoc || !rxMap.btnChon)) {
-    const msg = 'Chưa kết nối khung Kê đơn trong Side Panel.';
-    await showPageToast(tabId, msg, '#f59e0b');
+    await showPageToast(tabId, msg, '#d97706');
     broadcastComboState({ running: false, msg, state: 'warn' });
     return { ok: false, msg };
   }
@@ -209,7 +275,7 @@ async function runComboOnTab(tabId, { comboId = null, slotIndex = null }) {
   };
 
   try {
-    await showPageToast(tabId, `Đang chạy: ${combo.name}...`, '#0ea5e9');
+    await showPageToast(tabId, `Đang chạy: ${combo.name}...`, '#2563eb');
 
     if (formObj && !runState.aborted) {
       stepNo++;
@@ -232,6 +298,10 @@ async function runComboOnTab(tabId, { comboId = null, slotIndex = null }) {
         overwriteSecondary: Boolean(uiPrefs.overwriteIcdPhu)
       });
       const hit = res.find((r) => r.matchedFrame);
+	  if (hit?.healedIcdMap) {
+        icdMap = { ...icdMap, ...hit.healedIcdMap };
+        await chrome.storage.local.set({ [STORAGE_KEYS.icdMap]: icdMap });
+      }
       if (!hit) {
         summary.push('ICD lỗi');
         hasWarning = true;
@@ -246,8 +316,8 @@ async function runComboOnTab(tabId, { comboId = null, slotIndex = null }) {
 
     if (rxObj && !runState.aborted) {
       stepNo++;
-      if (comboConfig.rxTabBtn && rxMap.thuoc) {
-        const rxVisible = await isSelectorVisibleAllFrames(tabId, rxMap.thuoc);
+      if (comboConfig.rxTabBtn) {
+        const rxVisible = rxMap.thuoc ? await isSelectorVisibleAllFrames(tabId, rxMap.thuoc) : false;
         if (!rxVisible) {
           await emitProgress(`Bước ${stepNo}/${totalSteps}: Tự chuyển sang tab Kê đơn...`);
           await clickSelectorAllFrames(tabId, comboConfig.rxTabBtn);
@@ -263,6 +333,10 @@ async function runComboOnTab(tabId, { comboId = null, slotIndex = null }) {
           loiDan: rxObj.loiDan || ''
         });
         const activeFrame = res.find((r) => r.matchedFrame);
+		if (activeFrame?.healedRxMap) {
+          rxMap = { ...rxMap, ...activeFrame.healedRxMap };
+          await chrome.storage.local.set({ [STORAGE_KEYS.rxMap]: rxMap });
+        }
         if (!activeFrame) {
           summary.push('Không thấy khung Kê đơn');
           hasWarning = true;
@@ -278,12 +352,12 @@ async function runComboOnTab(tabId, { comboId = null, slotIndex = null }) {
       : `Xong "${combo.name}": ${summary.join(' · ')}`;
     const finalState = runState.aborted || hasWarning ? 'warn' : 'ok';
 
-    await showPageToast(tabId, finalMsg, finalState === 'ok' ? '#10b981' : '#f59e0b');
+    await showPageToast(tabId, finalMsg, finalState === 'ok' ? '#059669' : '#d97706');
     broadcastComboState({ running: false, comboId: combo.id, msg: finalMsg, state: finalState });
     return { ok: true, msg: finalMsg };
   } catch (err) {
     const errMsg = err?.message || 'Lỗi khi chạy kịch bản.';
-    await showPageToast(tabId, errMsg, '#ef4444');
+    await showPageToast(tabId, errMsg, '#dc2626');
     broadcastComboState({ running: false, msg: errMsg, state: 'err' });
     return { ok: false, msg: errMsg };
   } finally {
@@ -337,7 +411,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       }
       const res = await runComboOnTab(tabId, {
         comboId: msg.comboId || null,
-        slotIndex: typeof msg.slotIndex === 'number' ? msg.slotIndex : null
+        slotIndex: typeof msg.slotIndex === 'number' ? msg.slotIndex : null,
+        steps: msg.steps || null
       });
       sendResponse(res);
     })();
@@ -361,7 +436,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     const tabId = sender.tab?.id;
     if (tabId && chrome.sidePanel?.open) {
       chrome.sidePanel.open({ tabId }).catch(() => {
-        showPageToast(tabId, 'Bấm biểu tượng HIS Auto-Fill trên thanh Chrome để mở bảng điều khiển.', '#0ea5e9');
+        showPageToast(tabId, 'Bấm biểu tượng HIS Auto-Fill trên thanh Chrome để mở bảng điều khiển.', '#2563eb');
       });
     }
     sendResponse({ ok: true });
@@ -369,6 +444,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
 if (msg?.type === 'HIS_REC_START') {
     (async () => {
+      const auth = await self.HisFirebaseSync.getAuthSession();
+      if (!auth?.uid || (auth.role !== 'admin' && !auth.canEdit)) {
+        sendResponse({ ok: false, msg: 'Tài khoản chưa được cấp quyền tạo mẫu.' });
+        return;
+      }
       let tabId = msg.tabId;
       let tabUrl = '';
       if (!tabId) {
@@ -382,7 +462,7 @@ if (msg?.type === 'HIS_REC_START') {
       if (tabId) await ensureContentScript(tabId).catch(() => {});
       const session = createEmptyRecSession(tabUrl);
       await chrome.storage.local.set({ [STORAGE_KEYS.recSession]: session });
-      if (tabId) await showPageToast(tabId, '● Đang ghi ca khám... Hãy khám & kê đơn bình thường', '#ef4444');
+      if (tabId) await showPageToast(tabId, '● Đang ghi ca khám... Hãy khám & kê đơn bình thường', '#dc2626');
       sendResponse({ ok: true, session });
     })();
     return true;

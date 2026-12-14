@@ -1,5 +1,5 @@
 (() => {
-  if (window.__HIS_AUTOFILL__?.version === 8) return;
+  if (window.__HIS_AUTOFILL__?.version === 10) return;
 
   let lastSnapshot = [];
   let isPicking = false;
@@ -15,7 +15,8 @@
     uiPrefs: 'his_autofill_ui_prefs_v1',
     icdMap: 'his_autofill_icd_map_v1',
     rxMap: 'his_autofill_rx_map_v1',
-    recSession: 'his_autofill_rec_session_v1'
+    recSession: 'his_autofill_rec_session_v1',
+    auth: 'his_autofill_auth_v1'
   };
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -55,7 +56,8 @@
       fontSize: '12.5px',
       fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
       padding: '8px 13px',
-      borderRadius: '8px',
+	  border: '1px solid rgba(255,255,255,0.14)',
+      borderRadius: '9px',
       boxShadow: '0 4px 14px rgba(0,0,0,0.22)',
       pointerEvents: 'none',
       maxWidth: '360px'
@@ -140,8 +142,13 @@
       const v3 = document.getElementById(container.id.slice(5));
       if (v3) return v3;
     }
-    if (container.previousElementSibling?.tagName === 'SELECT') return container.previousElementSibling;
-    return container.parentElement?.querySelector('select.select2-hidden-accessible, select') || null;
+    if (container.previousElementSibling && /^(SELECT|INPUT)$/.test(container.previousElementSibling.tagName)) {
+      return container.previousElementSibling;
+    }
+    if (container.nextElementSibling && /^(SELECT|INPUT)$/.test(container.nextElementSibling.tagName)) {
+      return container.nextElementSibling;
+    }
+    return container.parentElement?.querySelector('select.select2-hidden-accessible, input.select2-offscreen, input.select2-hidden-accessible, select') || null;
   }
 
   function isMultiSelect2(el, container) {
@@ -260,13 +267,13 @@
       return `input[type="radio"][name="${CSS.escape(el.getAttribute('name'))}"]`;
     }
 
-    if (el.id) {
+    if (el.id && !isEphemeralId(el.id)) {
       const idSel = `#${CSS.escape(el.id)}`;
       if (document.querySelectorAll(idSel).length === 1) return idSel;
     }
 
     const nameAttr = el.getAttribute('name');
-    if (nameAttr) {
+    if (nameAttr && !isEphemeralId(nameAttr)) {
       const tag = el.tagName.toLowerCase();
       const nameSel = `${tag}[name="${CSS.escape(nameAttr)}"]`;
       if (document.querySelectorAll(nameSel).length === 1) return nameSel;
@@ -275,7 +282,7 @@
     const path = [];
     let curr = el;
     while (curr && curr.nodeType === 1 && curr.tagName !== 'HTML') {
-      if (curr.id) {
+      if (curr.id && !isEphemeralId(curr.id)) {
         const idSel = `#${CSS.escape(curr.id)}`;
         if (document.querySelectorAll(idSel).length === 1) {
           path.unshift(idSel);
@@ -1301,8 +1308,8 @@
       position: 'fixed',
       pointerEvents: 'none',
       zIndex: '2147483646',
-      border: '2px solid #0ea5e9',
-      background: 'rgba(14, 165, 233, 0.12)',
+      border: '2px solid #2563eb',
+      background: 'rgba(37, 99, 235, 0.12)',
       borderRadius: '4px',
       display: 'none',
       transition: 'all 0.06s ease'
@@ -1382,7 +1389,7 @@
     const info = resolveTarget(e.target) || currentPickedInfo;
     if (!info) return;
 
-    const selector = info.selector || generateSelector(info.targetEl, info.fieldType);
+    let selector = info.selector || generateSelector(info.targetEl, info.fieldType);
     const parentTable = e.target?.closest?.('table');
     const tableSelector = parentTable ? generateSelector(parentTable, 'table') : '';
     const highlightTarget = info.highlightEl;
@@ -1394,7 +1401,7 @@
       stopPicker();
       highlight(highlightTarget, '#0ea5e9');
     }
-
+    selector = stabilizeSelector(selector, info.targetEl);
     try {
       chrome.runtime.sendMessage({
         type: 'HIS_PICKER_RESULT',
@@ -1462,7 +1469,15 @@
   let floatShadow = null;
   let floatRunning = false;
   let floatRunText = '';
-  let floatState = { enabled: false, collapsed: false, combos: [] };
+  const LOCAL_THEME_KEY = 'his_af_local_theme';
+  const floatDarkMq = window.matchMedia('(prefers-color-scheme: dark)');
+  let floatState = { enabled: false, collapsed: false, combos: [], theme: 'auto' };
+
+  function isFloatDark() {
+    if (floatState.theme === 'dark') return true;
+    if (floatState.theme === 'light') return false;
+    return floatDarkMq.matches;
+  }
 
   function renderFloatingBar() {
     if (window !== window.top) return;
@@ -1484,7 +1499,6 @@
         zIndex: '2147483645'
       });
 
-      // Khôi phục vị trí kéo thả đã lưu
       try {
         const savedPos = JSON.parse(localStorage.getItem('__his_af_float_pos__') || 'null');
         if (savedPos && typeof savedPos.left === 'number' && typeof savedPos.top === 'number') {
@@ -1514,41 +1528,70 @@
           .join('')
       : `<span class="empty">Chưa có kịch bản</span>`;
 
+    const darkClass = isFloatDark() ? ' dark' : '';
+
     floatShadow.innerHTML = `
       <style>
         :host {
           all: initial;
-          font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+          font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+          font-variant-numeric: tabular-nums;
+          -webkit-font-smoothing: antialiased;
         }
         .bar {
+          --bg: rgba(255, 255, 255, 0.94);
+          --surface-2: #f1f5f9;
+          --hover: rgba(15, 23, 42, 0.055);
+          --border: rgba(15, 23, 42, 0.11);
+          --border-strong: rgba(15, 23, 42, 0.16);
+          --text: #0f172a;
+          --muted: #64748b;
+          --faint: #94a3b8;
+          --accent: #2563eb;
+          --accent-hover: #1d4ed8;
+          --accent-soft: rgba(37, 99, 235, 0.1);
+          --accent-ring: rgba(37, 99, 235, 0.2);
+          --danger: #dc2626;
+          --shadow: 0 4px 12px rgba(15, 23, 42, 0.08), 0 10px 26px rgba(15, 23, 42, 0.1);
+
           display: inline-flex;
           align-items: center;
-          gap: 4px;
-          padding: 4px 6px;
-          border-radius: 999px;
-          background: rgba(255, 255, 255, 0.94);
-          color: #0f172a;
-          border: 1px solid #cbd5e1;
-          box-shadow: 0 4px 16px rgba(15, 23, 42, 0.14);
-          backdrop-filter: blur(8px);
+          gap: 3px;
+          padding: 4px 5px;
+          border-radius: 10px;
+          background: var(--bg);
+          color: var(--text);
+          border: 1px solid var(--border);
+          box-shadow: var(--shadow);
+          backdrop-filter: blur(10px);
           max-width: calc(100vw - 24px);
           user-select: none;
         }
-        @media (prefers-color-scheme: dark) {
-          .bar {
-            background: rgba(15, 23, 42, 0.92);
-            color: #f1f5f9;
-            border-color: #334155;
-            box-shadow: 0 4px 18px rgba(0, 0, 0, 0.4);
-          }
+        .bar.dark {
+          --bg: rgba(11, 17, 32, 0.93);
+          --surface-2: #1e293b;
+          --hover: rgba(255, 255, 255, 0.07);
+          --border: rgba(255, 255, 255, 0.1);
+          --border-strong: rgba(255, 255, 255, 0.16);
+          --text: #f1f5f9;
+          --muted: #94a3b8;
+          --faint: #64748b;
+          --accent: #3b82f6;
+          --accent-hover: #60a5fa;
+          --accent-soft: rgba(59, 130, 246, 0.18);
+          --accent-ring: rgba(59, 130, 246, 0.28);
+          --danger: #ef4444;
+          --shadow: 0 6px 16px rgba(0, 0, 0, 0.4), 0 14px 32px rgba(0, 0, 0, 0.45);
         }
         .drag {
           cursor: grab;
           display: inline-flex;
           align-items: center;
           padding: 2px 3px;
-          color: #94a3b8;
+          color: var(--faint);
+          transition: color 0.12s;
         }
+        .drag:hover { color: var(--text); }
         .drag:active { cursor: grabbing; }
         .pill {
           all: unset;
@@ -1556,94 +1599,126 @@
           display: inline-flex;
           align-items: center;
           gap: 5px;
-          padding: 4px 8px;
-          border-radius: 999px;
+          padding: 4px 7px;
+          border-radius: 7px;
           font-size: 12px;
           font-weight: 500;
-          background: rgba(14, 165, 233, 0.11);
-          color: #0284c7;
-          transition: background 0.15s, color 0.15s;
-          max-width: 145px;
+          color: var(--text);
+          background: transparent;
+          border: 1px solid transparent;
+          transition: background 0.13s, color 0.13s, border-color 0.13s, transform 0.08s ease;
+          max-width: 148px;
         }
-        .pill:hover { background: #0ea5e9; color: #fff; }
-        .pill:hover .k { background: rgba(255,255,255,0.22); color: #fff; }
-        @media (prefers-color-scheme: dark) {
-          .pill { background: rgba(56, 189, 248, 0.16); color: #38bdf8; }
-          .pill:hover { background: #0ea5e9; color: #fff; }
-        }
+        .pill:hover { background: var(--accent-soft); border-color: var(--accent-ring); color: var(--accent); }
+        .pill:active { transform: scale(0.975); }
         .k {
+          font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
           font-size: 10px;
-          font-weight: 700;
-          width: 15px;
-          height: 15px;
-          border-radius: 50%;
+          font-weight: 600;
+          min-width: 16px;
+          height: 16px;
+          padding: 0 3px;
+          border-radius: 5px;
           display: inline-flex;
           align-items: center;
           justify-content: center;
-          background: rgba(14, 165, 233, 0.16);
+          background: var(--accent-soft);
+          color: var(--accent);
+          border: 1px solid var(--accent-ring);
           flex-shrink: 0;
         }
+        .pill:hover .k { background: var(--accent); color: #fff; border-color: transparent; }
         .t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-        .empty { font-size: 11.5px; color: #64748b; padding: 0 6px; }
-        .run-msg { font-size: 11.5px; color: #0ea5e9; font-weight: 500; padding: 0 6px; max-width: 220px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .empty { font-size: 11.5px; color: var(--muted); padding: 0 6px; }
+        .run-wrap { display: inline-flex; align-items: center; gap: 6px; padding: 0 6px; }
+        .spin {
+          width: 11px;
+          height: 11px;
+          border: 1.8px solid var(--accent-ring);
+          border-top-color: var(--accent);
+          border-radius: 50%;
+          animation: sp 0.7s linear infinite;
+          flex-shrink: 0;
+        }
+        @keyframes sp { to { transform: rotate(360deg); } }
+        .run-msg {
+          font-size: 11.5px;
+          color: var(--accent);
+          font-weight: 500;
+          max-width: 220px;
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
+        }
         .stop {
           all: unset;
           cursor: pointer;
           padding: 4px 9px;
-          border-radius: 999px;
-          background: #ef4444;
+          border-radius: 6px;
+          background: var(--danger);
           color: #fff;
           font-size: 11.5px;
-          font-weight: 600;
+          font-weight: 500;
+          transition: opacity 0.12s, transform 0.08s ease;
         }
+        .stop:hover { opacity: 0.9; }
+        .stop:active { transform: scale(0.97); }
+        .sep { width: 1px; height: 16px; background: var(--border); margin: 0 2px; flex-shrink: 0; }
         .ico {
           all: unset;
           cursor: pointer;
           width: 24px;
           height: 24px;
-          border-radius: 50%;
+          border-radius: 6px;
           display: inline-flex;
           align-items: center;
           justify-content: center;
-          color: #64748b;
+          color: var(--muted);
           flex-shrink: 0;
+          transition: background 0.12s, color 0.12s, transform 0.08s ease;
         }
-        .ico:hover { background: rgba(148, 163, 184, 0.18); color: inherit; }
+        .ico:hover { background: var(--hover); color: var(--text); }
+        .ico:active { transform: scale(0.96); }
         .mini-btn {
           all: unset;
           cursor: pointer;
           display: inline-flex;
           align-items: center;
           gap: 5px;
-          padding: 4px 9px;
-          border-radius: 999px;
+          padding: 4px 8px;
+          border-radius: 7px;
           font-size: 11.5px;
           font-weight: 600;
-          color: #0ea5e9;
+          color: var(--accent);
+          background: var(--accent-soft);
         }
+        .mini-btn:hover { background: var(--accent); color: #fff; }
       </style>
-      <div class="bar">
+      <div class="bar${darkClass}">
         <span class="drag" id="fDrag" title="Kéo để di chuyển thanh nổi">
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><circle cx="9" cy="6" r="2"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="9" cy="18" r="2"/><circle cx="15" cy="18" r="2"/></svg>
+          <svg width="10" height="14" viewBox="0 0 12 16" fill="currentColor"><circle cx="3.5" cy="3.5" r="1.2"/><circle cx="8.5" cy="3.5" r="1.2"/><circle cx="3.5" cy="8" r="1.2"/><circle cx="8.5" cy="8" r="1.2"/><circle cx="3.5" cy="12.5" r="1.2"/><circle cx="8.5" cy="12.5" r="1.2"/></svg>
         </span>
         ${
           floatRunning
-            ? `<span class="run-msg">${escapeHtml(floatRunText || 'Đang chạy...')}</span>
+            ? `<span class="run-wrap"><span class="spin"></span><span class="run-msg">${escapeHtml(floatRunText || 'Đang chạy...')}</span></span>
                <button class="stop" id="fStop">Dừng</button>`
             : floatState.collapsed
-            ? `<button class="mini-btn" id="fExpand" title="Mở rộng thanh kịch bản nhanh">HIS (${topCombos.length})</button>`
+            ? `<button class="mini-btn" id="fExpand" title="Mở rộng thanh kịch bản nhanh">
+                 <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+                 <span>HIS (${topCombos.length})</span>
+               </button>`
             : `${pillsHtml}
+               <span class="sep"></span>
                <button class="ico" id="fOpenPanel" title="Mở bảng điều khiển Side Panel">
-                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M15 3v18"/></svg>
+                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M15 3v18"/></svg>
                </button>
                <button class="ico" id="fCollapse" title="Thu gọn thanh nổi">
-                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14"/></svg>
+                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M5 12h14"/></svg>
                </button>`
         }
       </div>
     `;
 
-    // Gắn sự kiện click nút kịch bản
     floatShadow.querySelectorAll('.pill').forEach((btn) => {
       btn.addEventListener('click', () => {
         chrome.runtime.sendMessage({ type: 'HIS_RUN_COMBO', comboId: btn.dataset.id });
@@ -1668,7 +1743,6 @@
       renderFloatingBar();
     });
 
-    // Kéo thả di chuyển thanh nổi
     const dragHandle = floatShadow.getElementById('fDrag');
     dragHandle?.addEventListener('pointerdown', (e) => {
       e.preventDefault();
@@ -1707,18 +1781,33 @@
   async function syncFloatingBarFromStorage() {
     if (window !== window.top) return;
     try {
-      const data = await chrome.storage.local.get([STORAGE_KEYS.combos, STORAGE_KEYS.uiPrefs]);
-      floatState.combos = Array.isArray(data[STORAGE_KEYS.combos]) ? data[STORAGE_KEYS.combos] : [];
-      floatState.enabled = Boolean(data[STORAGE_KEYS.uiPrefs]?.floatingBar);
+      const data = await chrome.storage.local.get([
+        STORAGE_KEYS.auth,
+        STORAGE_KEYS.combos,
+        STORAGE_KEYS.uiPrefs,
+        LOCAL_THEME_KEY
+      ]);
+      const loggedIn = Boolean(data[STORAGE_KEYS.auth]?.uid);
+      floatState.combos = loggedIn && Array.isArray(data[STORAGE_KEYS.combos]) ? data[STORAGE_KEYS.combos] : [];
+      floatState.enabled = loggedIn && Boolean(data[STORAGE_KEYS.uiPrefs]?.floatingBar);
+      floatState.theme = data[LOCAL_THEME_KEY] || 'auto';
       renderFloatingBar();
     } catch {}
   }
 
   if (window === window.top) {
     syncFloatingBarFromStorage();
+    floatDarkMq.addEventListener('change', () => {
+      if (floatState.theme === 'auto' && floatState.enabled) renderFloatingBar();
+    });
     chrome.storage.onChanged.addListener((changes, area) => {
       if (area !== 'local') return;
-      if (changes[STORAGE_KEYS.combos] || changes[STORAGE_KEYS.uiPrefs]) {
+      if (
+        changes[STORAGE_KEYS.auth] ||
+        changes[STORAGE_KEYS.combos] ||
+        changes[STORAGE_KEYS.uiPrefs] ||
+        changes[LOCAL_THEME_KEY]
+      ) {
         syncFloatingBarFromStorage();
       }
     });
@@ -1935,8 +2024,517 @@
       syncRecorderFromStorage();
     }
   });
+  // =========================================================================
+  // 11. AUTO-DETECT 1 CHẠM, CHỐNG RỚT SELECT2 & TỰ VÁ NGẦM (SELF-HEALING)
+  // =========================================================================
+
+  function normViText(str) {
+    return String(str || '')
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/đ/g, 'd')
+      .replace(/[_\-]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function isEphemeralId(id) {
+    if (!id) return true;
+    return (
+      /^\d+$/.test(id) ||
+      /^(s2id_autogen|select2-.*-(container|result)|ui-id-|ember\d+|react-select-|radix-|headlessui-)/i.test(id) ||
+      /[0-9a-f]{8}-[0-9a-f]{4}-/i.test(id) ||
+      /_\d{6,}$/.test(id)
+    );
+  }
+
+  function unwrapSelect2Origin(el) {
+    if (!el || el.nodeType !== 1) return el;
+    const s2Box = el.closest?.('.select2-container');
+    if (!s2Box) return el;
+
+    if (s2Box.id && s2Box.id.startsWith('s2id_')) {
+      const origin = document.getElementById(s2Box.id.slice(5));
+      if (origin) return origin;
+    }
+    const prev = s2Box.previousElementSibling;
+    if (prev && /^(SELECT|INPUT)$/.test(prev.tagName)) return prev;
+    const next = s2Box.nextElementSibling;
+    if (next && /^(SELECT|INPUT)$/.test(next.tagName)) return next;
+    const inParent = s2Box.parentElement?.querySelector('select, input.select2-offscreen, input.select2-hidden-accessible');
+    return inParent || el;
+  }
+
+  function findVisualElement(el) {
+    if (!el) return null;
+    if (el.id) {
+      const s2v3 = document.getElementById(`s2id_${el.id}`);
+      if (s2v3) return s2v3;
+    }
+    if (el.previousElementSibling?.classList?.contains('select2-container')) return el.previousElementSibling;
+    if (el.nextElementSibling?.classList?.contains('select2-container')) return el.nextElementSibling;
+    if (el.classList?.contains('select2-hidden-accessible') || el.classList?.contains('select2-offscreen')) {
+      const siblingS2 = el.parentElement?.querySelector('.select2-container');
+      if (siblingS2) return siblingS2;
+    }
+    return el;
+  }
+
+  function buildAutoSelector(rawEl) {
+    const el = unwrapSelect2Origin(rawEl);
+    if (!el || el.nodeType !== 1) return '';
+
+    if (el.id && !isEphemeralId(el.id)) {
+      const sel = `#${CSS.escape(el.id)}`;
+      if (document.querySelectorAll(sel).length === 1) return sel;
+    }
+    const name = el.getAttribute('name');
+    const tag = el.tagName.toLowerCase();
+    if (name && !isEphemeralId(name)) {
+      const sel = `${tag}[name="${CSS.escape(name)}"]`;
+      if (document.querySelectorAll(sel).length === 1) return sel;
+    }
+    const stableAttrs = ['data-field', 'data-name', 'formcontrolname', 'ng-model', 'data-placeholder', 'placeholder', 'aria-label', 'data-target', 'href'];
+    for (const attr of stableAttrs) {
+      const val = el.getAttribute(attr);
+      if (val && val !== '#' && val.length < 80) {
+        const sel = `${tag}[${attr}="${CSS.escape(val)}"]`;
+        if (document.querySelectorAll(sel).length === 1) return sel;
+      }
+    }
+
+    const parts = [];
+    let cur = el;
+    let depth = 0;
+    while (cur && cur.nodeType === 1 && cur !== document.body && depth < 6) {
+      if (cur.id && !isEphemeralId(cur.id)) {
+        parts.unshift(`#${CSS.escape(cur.id)}`);
+        break;
+      }
+      let seg = cur.tagName.toLowerCase();
+      const parent = cur.parentElement;
+      if (parent) {
+        const sameTag = Array.from(parent.children).filter((c) => c.tagName === cur.tagName);
+        if (sameTag.length > 1) seg += `:nth-of-type(${sameTag.indexOf(cur) + 1})`;
+      }
+      parts.unshift(seg);
+      cur = parent;
+      depth++;
+    }
+    return parts.join(' > ');
+  }
+
+  function stabilizeSelector(sel, fallbackEl = null) {
+    if (!sel && !fallbackEl) return '';
+    try {
+      const el = (sel ? document.querySelector(sel) : null) || fallbackEl;
+      if (!el) return sel || '';
+      const origin = unwrapSelect2Origin(el);
+      const isFragile =
+        !sel ||
+        /#(s2id_autogen|select2-|ui-id-|ember\d+|react-select-|radix-|headlessui-)/i.test(sel) ||
+        origin !== el ||
+        (origin.id && isEphemeralId(origin.id) && sel === `#${CSS.escape(origin.id)}`);
+      return isFragile ? buildAutoSelector(origin) || sel : sel;
+    } catch {
+      return sel || '';
+    }
+  }
+
+  function extractContextLabel(el, visualEl) {
+    const pieces = [];
+    if (el.id) {
+      const lbl = document.querySelector(`label[for="${CSS.escape(el.id)}"]`);
+      if (lbl) pieces.push(lbl.textContent);
+    }
+    const wrapLabel = el.closest('label');
+    if (wrapLabel) pieces.push(wrapLabel.textContent);
+
+    const ph =
+      el.getAttribute('placeholder') ||
+      el.getAttribute('data-placeholder') ||
+      el.getAttribute('title') ||
+      el.getAttribute('aria-label');
+    if (ph) pieces.push(ph);
+
+    if (visualEl && visualEl !== el) {
+      const s2Ph =
+        visualEl.querySelector('.select2-chosen, .select2-selection__placeholder, .select2-search__field')?.textContent ||
+        visualEl.querySelector('.select2-search__field')?.getAttribute('placeholder');
+      if (s2Ph) pieces.push(s2Ph);
+    }
+
+    const group = (visualEl || el).closest('.form-group, .input-group, .col, [class*="col-"], td');
+    if (group) {
+      const directLbl = group.querySelector('label, .control-label, .input-group-addon, .input-group-text');
+      if (directLbl && !directLbl.contains(el)) pieces.push(directLbl.textContent);
+
+      if (group.tagName === 'TD' && group.previousElementSibling && !group.previousElementSibling.querySelector('input, select, textarea, .select2-container')) {
+        pieces.push(group.previousElementSibling.textContent);
+      }
+      const prevEl = group.previousElementSibling;
+      if (
+        prevEl &&
+        !prevEl.querySelector('input, select, textarea, .select2-container') &&
+        prevEl.textContent &&
+        prevEl.textContent.trim().length <= 45
+      ) {
+        pieces.push(prevEl.textContent);
+      }
+    }
+
+    return normViText(pieces.filter(Boolean).join(' | '));
+  }
+
+  function showAutoDetectBadges(highlights) {
+    document.querySelectorAll('.__his_autodetect_box__').forEach((n) => n.remove());
+    const nodes = [];
+
+    highlights.forEach(({ visualEl, badgeText }) => {
+      if (!visualEl) return;
+      const rect = visualEl.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+
+      const box = document.createElement('div');
+      box.className = '__his_autodetect_box__';
+      box.style.cssText = [
+        'position:fixed',
+        `left:${Math.max(0, rect.left - 2)}px`,
+        `top:${Math.max(0, rect.top - 2)}px`,
+        `width:${rect.width + 4}px`,
+        `height:${rect.height + 4}px`,
+        'border:2px dashed #10b981',
+        'background:rgba(16,185,129,0.08)',
+        'border-radius:6px',
+        'pointer-events:none',
+        'z-index:2147483645',
+        'box-sizing:border-box'
+      ].join(';');
+
+      const tag = document.createElement('span');
+      tag.textContent = badgeText;
+      tag.style.cssText = [
+        'position:absolute',
+        'top:-19px',
+        'left:0',
+        'background:#059669',
+        'color:#fff',
+        'font:600 11px/1.3 -apple-system,Segoe UI,sans-serif',
+        'padding:2px 6px',
+        'border-radius:4px',
+        'white-space:nowrap',
+        'box-shadow:0 2px 6px rgba(0,0,0,0.18)'
+      ].join(';');
+
+      box.appendChild(tag);
+      document.documentElement.appendChild(box);
+      nodes.push(box);
+    });
+
+    if (nodes.length) {
+      setTimeout(() => nodes.forEach((n) => n.remove()), 6000);
+    }
+  }
+
+  function autoDetectHisFields(opts = {}) {
+    const FIELD_RULES = [
+      {
+        group: 'icd',
+        key: 'benhChinh',
+        badge: 'Bệnh chính',
+        preferS2: true,
+        exact: ['benh chinh', 'icd chinh', 'ma benh chinh', 'chan doan chinh', 'icd10 chinh'],
+        keywords: ['benh chinh', 'benhchinh', 'icd chinh', 'icdchinh', 'icd10', 'chan doan chinh', 'ma benh'],
+        reject: ['phu', 'kem theo', 'benh kem', 'thuoc', 'kho']
+      },
+      {
+        group: 'icd',
+        key: 'benhPhu',
+        badge: 'Bệnh phụ',
+        preferS2: true,
+        exact: ['benh kem theo', 'benh phu', 'icd phu', 'icd kem theo', 'chan doan phu'],
+        keywords: ['benh kem', 'benhkem', 'benh phu', 'benhphu', 'icd phu', 'icdphu', 'kem theo'],
+        reject: ['benh chinh', 'thuoc', 'kho']
+      },
+      {
+        group: 'rx',
+        key: 'kho',
+        badge: 'Kho thuốc',
+        preferS2: true,
+        exact: ['kho', 'kho thuoc', 'kho xuat', 'kho cap', 'chon kho', 'ma kho'],
+        keywords: ['kho thuoc', 'kho xuat', 'kho cap', 'makho', 'khoid', 'kho id', 'kho duoc'],
+        reject: ['khoa', 'khoang', 'kham', 'thuoc chinh', 'benh']
+      },
+      {
+        group: 'rx',
+        key: 'thuoc',
+        badge: 'Ô Thuốc',
+        preferS2: true,
+        exact: ['thuoc', 'ten thuoc', 'chon thuoc', 'ma thuoc', 'thuoc vat tu', 'thuoc / vat tu', 'hoat chat'],
+        keywords: ['ten thuoc', 'chon thuoc', 'ma thuoc', 'thuocid', 'thuoc id', 'hoat chat', 'duoc pham', 'tenthuoc', 'mathuoc', 'thuoc'],
+        reject: ['loai thuoc', 'nhom thuoc', 'don thuoc', 'lieu dung', 'cach dung', 'kho thuoc', 'kho xuat', 'kho cap', 'ma kho', 'chon kho', 'quay thuoc', 'benh']
+      },
+      {
+        group: 'rx',
+        key: 'soLuong',
+        badge: 'Số lượng',
+        preferS2: false,
+        exact: ['so luong', 'sl', 's luong', 'so luong ke'],
+        keywords: ['so luong', 'soluong', 'sl', 'qty', 'quantity'],
+        reject: ['so lan', 'so ngay', 'ton kho', 'con lai']
+      },
+      {
+        group: 'rx',
+        key: 'lieuLan',
+        badge: 'Liều/lần',
+        preferS2: false,
+        exact: ['lieu/lan', 'lieu / lan', 'lieu lan', 'moi lan'],
+        keywords: ['lieu/lan', 'lieu lan', 'lieulan', 'moi lan', 'sl/lan'],
+        reject: ['lieu dung', 'so lan']
+      },
+      {
+        group: 'rx',
+        key: 'soLan',
+        badge: 'Số lần',
+        preferS2: false,
+        exact: ['so lan', 'so lan/ngay', 'lan/ngay', 'so lan / ngay'],
+        keywords: ['so lan', 'solan', 'lan/ngay', 'lan ngay'],
+        reject: ['lieu/lan', 'so luong', 'so ngay']
+      },
+      {
+        group: 'rx',
+        key: 'soNgay',
+        badge: 'Số ngày',
+        preferS2: false,
+        exact: ['so ngay', 'ngay dung', 'ngay'],
+        keywords: ['so ngay', 'songay', 'ngay dung', 'ngay uong'],
+        reject: ['ngay sinh', 'ngay kham', 'ngay vao', 'ngay ra', 'tai kham', 'lan/ngay']
+      },
+      {
+        group: 'rx',
+        key: 'lieuDung',
+        badge: 'Liều dùng',
+        preferS2: false,
+        exact: ['lieu dung', 'lieu dung thuoc', 'huong dan dung'],
+        keywords: ['lieu dung', 'lieudung', 'huong dan su dung', 'chi dan'],
+        reject: ['lieu/lan', 'lieu lan', 'cach dung']
+      },
+      {
+        group: 'rx',
+        key: 'cachDung',
+        badge: 'Cách dùng',
+        preferS2: false,
+        exact: ['cach dung', 'duong dung'],
+        keywords: ['cach dung', 'cachdung', 'duong dung', 'duongdung'],
+        reject: ['lieu dung']
+      },
+      {
+        group: 'rx',
+        key: 'loiDan',
+        badge: 'Lời dặn',
+        preferS2: false,
+        exact: ['loi dan', 'loi dan bac si', 'dan do'],
+        keywords: ['loi dan', 'loidan', 'dan do', 'ghi chu don', 'ghi chu toa'],
+        reject: ['ly do', 'tien su', 'benh su']
+      }
+    ];
+
+    const best = {};
+    const recordBest = (group, key, entry) => {
+      const mapKey = `${group}.${key}`;
+      if (!best[mapKey] || entry.score > best[mapKey].score) best[mapKey] = entry;
+    };
+
+    const rawInputs = Array.from(document.querySelectorAll('input, select, textarea')).filter((el) => {
+      if (el.disabled || el.readOnly) return false;
+      if (el.tagName === 'INPUT' && ['hidden', 'button', 'submit', 'reset', 'checkbox', 'radio', 'file', 'image'].includes((el.type || '').toLowerCase())) {
+        if (!el.id || !document.getElementById(`s2id_${el.id}`)) return false;
+      }
+      if (el.classList.contains('select2-search__field') || el.classList.contains('select2-input')) return false;
+      return isVisible(findVisualElement(el));
+    });
+
+    const candidates = rawInputs.map((el) => {
+      const visualEl = findVisualElement(el);
+      const isSelect2 = visualEl !== el || el.classList.contains('select2-hidden-accessible') || el.classList.contains('select2-offscreen');
+      const label = extractContextLabel(el, visualEl);
+      const attr = normViText(`${el.id || ''} ${el.getAttribute('name') || ''} ${el.getAttribute('ng-model') || ''} ${el.getAttribute('data-field') || ''}`);
+      return { el, visualEl, isSelect2, label, attr, combined: `${label} ${attr}`.trim() };
+    });
+
+    candidates.forEach((c) => {
+      if (!c.combined) return;
+      FIELD_RULES.forEach((rule) => {
+        if (rule.reject.some((rj) => c.combined.includes(rj))) return;
+
+        let score = 0;
+        const labelParts = c.label.split('|').map((s) => s.trim()).filter(Boolean);
+
+        if (rule.exact.some((ex) => labelParts.some((lp) => lp === ex || lp.startsWith(`${ex}:`) || lp.startsWith(`${ex} (`)))) {
+          score += 65;
+        }
+        for (const kw of rule.keywords) {
+          const rxKw = kw.length <= 3 ? new RegExp(`(?:^|\\b)${kw}(?:\\b|$)`) : null;
+          if (rxKw ? rxKw.test(c.label) : c.label.includes(kw)) {
+            score += 40;
+            break;
+          }
+        }
+        for (const kw of rule.keywords) {
+          const kwCompact = kw.replace(/\s+/g, '');
+          if (c.attr.includes(kw) || c.attr.replace(/\s+/g, '').includes(kwCompact)) {
+            score += 32;
+            break;
+          }
+        }
+        if (score <= 0) return;
+
+        if (rule.preferS2 && (c.isSelect2 || c.el.tagName === 'SELECT')) score += 20;
+        if (!rule.preferS2 && !c.isSelect2 && (c.el.tagName === 'INPUT' || c.el.tagName === 'TEXTAREA')) score += 12;
+        if (rule.key === 'loiDan' && c.el.tagName === 'TEXTAREA') score += 15;
+        if (rule.key === 'benhPhu' && c.el.multiple) score += 15;
+
+        const selector = buildAutoSelector(c.el);
+        if (!selector) return;
+
+        recordBest(rule.group, rule.key, { selector, score, badge: rule.badge, visualEl: c.visualEl, el: c.el });
+      });
+    });
+
+    // Nút "Chọn" đẩy thuốc xuống toa
+    const anchorRxEl = best['rx.thuoc']?.visualEl || best['rx.soLuong']?.visualEl || null;
+    const anchorRect = anchorRxEl ? anchorRxEl.getBoundingClientRect() : null;
+    const buttons = Array.from(document.querySelectorAll('button, input[type="button"], input[type="submit"], a.btn, a[role="button"]')).filter((b) =>
+      isVisible(b)
+    );
+
+    if (anchorRxEl) {
+      buttons.forEach((btn) => {
+        const txt = normViText(btn.textContent || btn.value || btn.getAttribute('title') || '');
+        const attr = normViText(`${btn.id || ''} ${btn.className || ''}`);
+        if (!txt && !attr) return;
+        if (['huy', 'dong', 'xoa', 'in don', 'in toa', 'ket thuc', 'luu don', 'thoat'].some((rj) => txt.includes(rj))) return;
+
+        let score = 0;
+        if (['chon', 'them', 'them thuoc', '+ chon', '+ them'].includes(txt)) score += 60;
+        else if (txt.includes('chon') || txt.includes('them thuoc')) score += 40;
+        else if (attr.includes('btnchon') || attr.includes('themthuoc') || attr.includes('adddrug')) score += 45;
+        if (score <= 0) return;
+
+        const r = btn.getBoundingClientRect();
+        const dist = Math.hypot(r.left - anchorRect.left, r.top - anchorRect.top);
+        if (dist < 650) score += Math.round((650 - dist) / 20);
+        if (anchorRxEl.closest('form, .panel, .card, .modal, .tab-pane')?.contains(btn)) score += 20;
+
+        const selector = buildAutoSelector(btn);
+        if (selector) recordBest('rx', 'btnChon', { selector, score, badge: 'Nút Chọn', visualEl: btn, el: btn });
+      });
+    }
+
+    // Bảng Toa cấp
+    const tableKeywords = ['ten thuoc', 'thuoc', 'so luong', 'sl', 'don vi', 'dvt', 'lieu dung', 'cach dung', 'so ngay', 'kho'];
+    Array.from(document.querySelectorAll('table')).forEach((tbl) => {
+      if (!isVisible(tbl)) return;
+      const headCells = Array.from(tbl.querySelectorAll('thead th, thead td, tr:first-child th'));
+      if (!headCells.length) return;
+      const headText = normViText(headCells.map((c) => c.textContent).join(' | '));
+
+      let matched = 0;
+      tableKeywords.forEach((kw) => {
+        const has = kw.length <= 3 ? new RegExp(`(?:^|\\b)${kw}(?:\\b|$)`).test(headText) : headText.includes(kw);
+        if (has) matched++;
+      });
+
+      if (matched >= 2 && (headText.includes('thuoc') || headText.includes('hoat chat'))) {
+        const selector = buildAutoSelector(tbl);
+        if (selector) recordBest('rx', 'rxTable', { selector, score: 40 + matched * 15, badge: 'Bảng Toa cấp', visualEl: tbl, el: tbl });
+      }
+    });
+
+    // Nút tab Kê đơn
+    const tabCandidates = Array.from(
+      document.querySelectorAll('[role="tab"], .nav-tabs a, .nav-tabs button, .nav-pills a, ul.nav li a, .tab-header button, .tab-item')
+    ).filter((t) => isVisible(t));
+
+    tabCandidates.forEach((tabEl) => {
+      const txt = normViText(tabEl.textContent || tabEl.getAttribute('title') || '');
+      if (!txt || txt.length > 32) return;
+      let score = 0;
+      if (['ke don', 'ke don thuoc', 'don thuoc', 'toa thuoc', 'cap thuoc'].includes(txt)) score = 80;
+      else if (txt.includes('ke don') || txt.includes('toa thuoc') || txt.includes('don thuoc')) score = 60;
+      if (score <= 0) return;
+
+      const selector = buildAutoSelector(tabEl);
+      if (selector) recordBest('comboConfig', 'rxTabBtn', { selector, score, badge: 'Tab Kê đơn', visualEl: tabEl, el: tabEl });
+    });
+
+    const out = { icd: {}, rx: {}, comboConfig: {} };
+    const highlights = [];
+
+    Object.entries(best).forEach(([mapKey, info]) => {
+      if (info.score < 35) return;
+      const [group, key] = mapKey.split('.');
+      out[group][key] = { selector: info.selector, score: info.score, badge: info.badge };
+      highlights.push({ visualEl: info.visualEl, badgeText: info.badge });
+    });
+
+    if (highlights.length && !opts?.silent) showAutoDetectBadges(highlights);
+    return { detected: out, foundCount: highlights.length };
+  }
+
+  function safeFindEl(sel) {
+    if (!sel) return null;
+    try {
+      return document.querySelector(sel);
+    } catch {
+      return null;
+    }
+  }
+
+  async function fillPrescriptionWithHeal(payload = {}) {
+    const map = { ...(payload.map || {}) };
+    const healedRxMap = {};
+
+    if (!safeFindEl(map.thuoc) || !safeFindEl(map.btnChon)) {
+      const det = autoDetectHisFields({ silent: true })?.detected?.rx || {};
+      Object.entries(det).forEach(([k, info]) => {
+        if (info?.selector && !safeFindEl(map[k])) {
+          map[k] = info.selector;
+          healedRxMap[k] = info.selector;
+        }
+      });
+    }
+
+    const res = await fillPrescription({ ...payload, map });
+    if (res?.matchedFrame && Object.keys(healedRxMap).length) res.healedRxMap = healedRxMap;
+    return res;
+  }
+
+  async function fillDiagnosisWithHeal(payload = {}) {
+    const map = { ...(payload.map || {}) };
+    const healedIcdMap = {};
+
+    const needChinh = Boolean(payload.benhChinh) && !safeFindEl(map.benhChinh);
+    const needPhu = Boolean(payload.benhPhu) && !safeFindEl(map.benhPhu);
+    if (needChinh || needPhu) {
+      const det = autoDetectHisFields({ silent: true })?.detected?.icd || {};
+      Object.entries(det).forEach(([k, info]) => {
+        if (info?.selector && !safeFindEl(map[k])) {
+          map[k] = info.selector;
+          healedIcdMap[k] = info.selector;
+        }
+      });
+    }
+
+    const res = await fillDiagnosis({ ...payload, map });
+    if (res?.matchedFrame && Object.keys(healedIcdMap).length) res.healedIcdMap = healedIcdMap;
+    return res;
+  }
+
   window.__HIS_AUTOFILL__ = {
-    version: 8,
+    version: 10,
+    autoDetectHisFields,
     showToast,
     setFloatingRunning,
     fill,
@@ -1947,8 +2545,8 @@
     testField,
     startPicker,
     stopPicker,
-    fillDiagnosis,
-    fillPrescription,
+    fillDiagnosis: fillDiagnosisWithHeal,
+    fillPrescription: fillPrescriptionWithHeal,
     stopPrescription
   };
 })();

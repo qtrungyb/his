@@ -137,8 +137,6 @@
     .top-banner.rec { background: #dc2626; }
     .top-banner.run { background: #1e293b; }
     :root[data-theme="dark"] .top-banner.run { background: #1d4ed8; }
-      .top-banner.run { background: #1d4ed8; }
-    }
     .top-banner-lead { display: flex; align-items: center; gap: 7px; min-width: 0; }
     .top-banner-lead span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .top-banner button {
@@ -842,8 +840,10 @@
       border-bottom: 1px solid var(--border);
     }
     .map-row:last-child { border-bottom: none; }
-    .map-row-main { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
-    .map-name { font-size: 12.5px; color: var(--text-2); display: flex; align-items: center; gap: 7px; min-width: 0; }
+    .map-row-main { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; }
+    .map-row-main .row-gap { flex-shrink: 0; gap: 4px; }
+    .map-name { font-size: 12.5px; color: var(--text-2); display: flex; align-items: center; gap: 7px; flex: 1; min-width: 0; }
+    .map-name span:last-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .map-selector-input { font-size: 11.5px; padding: 4px 7px; }
 
     details.flat-fold { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border); }
@@ -919,6 +919,7 @@
     body.is-locked #btnQuickSaveIcd,
     body.is-locked #btnCaptureRx,
     body.is-locked #btnNewRx,
+    body.is-locked #btnImport,
     body.is-locked .empty-cta {
       display: none !important;
     }
@@ -1022,6 +1023,256 @@
     body.is-compact .slot-num { min-width: 19px; height: 19px; font-size: 10px; }
     body.is-compact .grid-tile { padding: 7px; min-height: 62px; gap: 4px; }
     body.is-compact .set-row { padding: 8px 4px; }
+	/* Phân quyền Admin & Tab cài đặt tự co giãn (3 tab User / 4 tab Admin) */
+    body:not(.is-admin) .admin-only { display: none !important; }
+    #settingsTabs { display: flex; }
+    #settingsTabs button { flex: 1; }
+    footer { z-index: 10100; }
+    #confirmModal { z-index: 10050; }
+
+    /* Màn hình Đăng nhập / Khởi tạo Admin */
+    .auth-screen {
+      position: fixed;
+      inset: 0;
+      z-index: 9500;
+      background: var(--bg);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 20px 18px;
+      overflow-y: auto;
+    }
+    .auth-card {
+      width: 100%;
+      max-width: 300px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .auth-head {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      gap: 6px;
+      margin-bottom: 2px;
+    }
+    .auth-logo {
+      width: 38px;
+      height: 38px;
+      border-radius: 10px;
+      background: var(--accent-soft);
+      color: var(--accent);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .auth-title { font-size: 15px; font-weight: 600; color: var(--text); }
+    .auth-sub { font-size: 12px; color: var(--muted); }
+    .auth-err {
+      font-size: 11.5px;
+      color: var(--danger);
+      background: var(--danger-soft);
+      padding: 7px 9px;
+      border-radius: 7px;
+      line-height: 1.35;
+    }
+    input[type="password"] {
+      box-sizing: border-box;
+      width: 100%;
+      max-width: 100%;
+      min-width: 0;
+      padding: 7px 9px;
+      font: inherit;
+      font-size: 12.5px;
+      color: var(--text);
+      background: var(--surface-2);
+      border: 1px solid transparent;
+      border-radius: 7px;
+      outline: none;
+      transition: background 0.14s, border-color 0.14s, box-shadow 0.14s;
+    }
+    input[type="password"]:hover:not(:focus) { border-color: var(--border-strong); }
+    input[type="password"]:focus {
+      background: var(--bg);
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px var(--accent-ring);
+    }
+
+    /* Thẻ tài khoản & Danh sách người dùng */
+    .account-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 10px;
+      margin: 4px 0 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .role-badge {
+      display: inline-flex;
+      align-items: center;
+      font-size: 10.5px;
+      font-weight: 600;
+      padding: 1px 6px;
+      border-radius: 999px;
+      background: var(--surface-2);
+      color: var(--muted);
+    }
+    .role-badge.admin { background: var(--accent-soft); color: var(--accent); }
+    .role-badge.locked { background: var(--danger-soft); color: var(--danger); }
+
+    .user-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 6px;
+      border-bottom: 1px solid var(--border);
+    }
+    .user-row:last-child { border-bottom: none; }
+    .user-info { flex: 1; min-width: 0; }
+    .user-name {
+      font-size: 12.5px;
+      font-weight: 550;
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .user-name span:first-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .user-meta { font-size: 11px; color: var(--muted); margin-top: 2px; }
+
+    /* Danh sách chọn trong Modal phân chia */
+    .modal-card.wide { max-width: 318px; }
+    .check-list {
+      max-height: 210px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      padding: 4px 2px;
+      border-top: 1px solid var(--border);
+      border-bottom: 1px solid var(--border);
+    }
+    .check-item {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 7px;
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 12px;
+      color: var(--text);
+    }
+    .check-item:hover { background: var(--surface-hover); }
+    .check-item input[type="checkbox"] { accent-color: var(--accent); width: 14px; height: 14px; flex-shrink: 0; }
+    .check-item-text { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .check-item-sub { font-size: 10.5px; color: var(--muted); flex-shrink: 0; }
+	/* Dải chip lọc nhóm bệnh ICD-10 */
+    .icd-chips {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      overflow-x: auto;
+      padding: 1px 0 2px;
+      scrollbar-width: none;
+    }
+    .icd-chips::-webkit-scrollbar { display: none; }
+    .icd-chip {
+      flex-shrink: 0;
+      padding: 3px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--muted);
+      background: var(--surface-2);
+      border: 1px solid transparent;
+      white-space: nowrap;
+      transition: background 0.13s, color 0.13s, border-color 0.13s;
+    }
+    .icd-chip:hover { color: var(--text); border-color: var(--border-strong); }
+    .icd-chip.active {
+      background: var(--accent-soft);
+      color: var(--accent);
+      border-color: var(--accent-ring);
+      font-weight: 600;
+    }
+    .icd-chip .c-num { opacity: 0.72; margin-left: 3px; font-size: 10px; }
+
+    /* Nhãn Mới cho kịch bản Admin mới phân chia */
+    .new-badge {
+      flex-shrink: 0;
+      font-size: 9.5px;
+      font-weight: 650;
+      letter-spacing: 0.01em;
+      padding: 1px 5px;
+      border-radius: 999px;
+      background: var(--success-soft);
+      color: var(--success);
+      border: 1px solid rgba(5, 150, 105, 0.25);
+    }
+
+    /* Nút xem nhanh trên dòng kịch bản (giữ hiện cả khi khóa chỉnh sửa) */
+    .row-actions { display: inline-flex; align-items: center; gap: 1px; flex-shrink: 0; }
+    .act-preview { opacity: 0; transition: opacity 0.12s, background 0.12s; }
+    .flat-row:hover .act-preview { opacity: 0.75; }
+    .act-preview:hover { opacity: 1 !important; color: var(--accent); }
+
+    /* Banner thông báo phiên bản mới */
+    .top-banner.update { background: var(--success); }
+
+    /* Modal Xem nhanh & Chạy tách bước */
+    .pv-body {
+      max-height: 250px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      padding: 2px 0;
+    }
+    .pv-sec {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 7px 9px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .pv-sec-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--muted);
+    }
+    .pv-list {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      font-size: 11.5px;
+      color: var(--text-2);
+    }
+    .pv-line {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .pv-line-main { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .pv-line-sub { font-size: 10.5px; color: var(--muted); flex-shrink: 0; }
+    .pv-steps {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      padding-top: 4px;
+      border-top: 1px solid var(--border);
+    }
+    .pv-steps button { flex: 1 1 auto; }
   </style>
 </head>
 <body>
@@ -1079,7 +1330,16 @@
     </div>
     <button type="button" id="btnStopRun">Dừng</button>
   </div>
-
+  <div id="updateBanner" class="top-banner update hidden">
+    <div class="top-banner-lead">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>
+      <span id="updateBannerText">Có bản cập nhật mới</span>
+    </div>
+    <div class="row-gap">
+      <button type="button" id="btnUpdateDownload">Tải về</button>
+      <button type="button" id="btnUpdateDismiss" title="Ẩn thông báo bản này">×</button>
+    </div>
+  </div>
   <!-- ==================== TAB 1: CHẠY NHANH ==================== -->
   <div id="tabQuick" class="tab-pane">
     <section id="quickToolbar" class="toolbar">
@@ -1095,6 +1355,7 @@
           </button>
         </div>
       </div>
+	  <div id="icdFilterBar" class="icd-chips hidden"></div>
     </section>
 
     <div class="scroll-area">
@@ -1147,16 +1408,10 @@
           <div id="caseRxPreview" class="case-preview-list"></div>
         </div>
 
-        <div class="stack" style="gap:6px;">
-          <label class="toggle">
-			  <input type="checkbox" id="caseChkPin" checked />
-			  <span>Ghim lên đầu (Alt+1..5 & Thanh nổi)</span>
-			</label>
-          <label class="toggle">
-            <input type="checkbox" id="caseChkSwitchTab" />
-            <span>Tự bấm chuyển tab Kê đơn trước khi kê thuốc</span>
-          </label>
-        </div>
+        <label class="toggle">
+          <input type="checkbox" id="caseChkPin" checked />
+          <span>Ghim lên đầu (Alt+1..5 & Thanh nổi)</span>
+        </label>
 
         <div class="editor-footer">
           <span></span>
@@ -1411,6 +1666,7 @@
         <button type="button" data-stab="general" class="active">Chung</button>
         <button type="button" data-stab="his">Nối HIS</button>
         <button type="button" data-stab="data">Dữ liệu</button>
+        <button type="button" data-stab="users" class="admin-only">Tài khoản</button>
       </div>
     </div>
 
@@ -1497,11 +1753,18 @@
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>
               <span>Tải bản chuẩn</span>
             </button>
-            <button type="button" id="btnPushGlobalMap" class="btn-primary btn-sm" style="flex:1;">
+            <button type="button" id="btnPushGlobalMap" class="btn-primary btn-sm admin-only" style="flex:1;">
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/></svg>
               <span>Đặt làm chuẩn chung</span>
             </button>
           </div>
+        </div>
+
+        <div style="padding: 0 2px 6px;">
+          <button type="button" id="btnAutoDetectHis" class="btn-primary btn-sm" style="width:100%;">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/></svg>
+            <span>Tự động nhận diện HIS (1 chạm)</span>
+          </button>
         </div>
 
         <div class="row-gap" style="padding: 2px 2px 8px;">
@@ -1515,7 +1778,7 @@
           <summary>
             <span>Các ô kê đơn & chuyển tab khác</span>
             <div class="row-gap">
-              <span id="extraHisCount" class="state-text">0/10</span>
+              <span id="extraHisCount" class="state-text">0/12</span>
               <svg class="chev" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
             </div>
           </summary>
@@ -1526,18 +1789,19 @@
               <div class="map-row-main">
                 <div class="map-name">
                   <span id="comboTabDot" class="dot"></span>
-                  <span>Nút tab "Kê đơn" trên HIS</span>
+                  <span title='Nút tab "Kê đơn" trên HIS'>Nút tab "Kê đơn"</span>
                 </div>
                 <div class="row-gap">
                   <button type="button" id="btnPickRxTab" class="btn-soft btn-sm">Chọn</button>
                   <button type="button" id="btnTestRxTab" class="icon-btn sm" title="Kiểm tra trên HIS">
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
                   </button>
-                  <button type="button" id="btnClearRxTab" class="icon-btn sm danger" title="Xóa">
+                  <button type="button" id="btnClearRxTab" class="icon-btn sm danger hidden" title="Xóa kết nối nút tab">
                     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
                   </button>
                 </div>
               </div>
+              <input type="text" id="comboTabSelector" class="map-selector-input hidden" placeholder="CSS Selector nút tab Kê đơn" />
               <div class="row-between" style="padding-top:3px;">
                 <span class="input-label">Chờ tải tab trước khi kê (ms)</span>
                 <input type="number" id="comboTabDelay" min="100" step="100" value="600" style="width:72px; text-align:right; padding:4px 6px;" />
@@ -1555,11 +1819,27 @@
         </div>
       </div>
 
-      <!-- DỮ LIỆU -->
+      <!-- DỮ LIỆU & TÀI KHOẢN CÁ NHÂN -->
       <div id="stabData" class="hidden">
+        <div class="account-card">
+          <div class="row-between">
+            <div style="min-width:0;">
+              <div class="row-gap">
+                <strong id="accDisplayName" style="font-size:13px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">—</strong>
+                <span id="accRoleBadge" class="role-badge">Người dùng</span>
+              </div>
+              <div id="accMetaText" class="set-row-desc">@user · Kho dữ liệu riêng</div>
+            </div>
+          </div>
+          <div class="row-gap">
+            <button type="button" id="btnOpenChangePwd" class="btn-ghost btn-sm" style="flex:1;">Đổi mật khẩu</button>
+            <button type="button" id="btnLogout" class="btn-ghost btn-sm" style="flex:1; color:var(--danger); border-color:var(--danger-soft);">Đăng xuất</button>
+          </div>
+        </div>
+
         <div class="set-row">
           <div class="set-row-info">
-            <div class="set-row-label">Tự động đồng bộ Firebase</div>
+            <div class="set-row-label">Tự động đồng bộ kho riêng</div>
             <div id="syncInfoText" class="set-row-desc">Sẵn sàng</div>
           </div>
           <label class="switch">
@@ -1568,15 +1848,7 @@
           </label>
         </div>
 
-        <div class="set-row" style="flex-direction:column; align-items:stretch; gap:6px;">
-          <label class="input-label" for="syncWorkspace">Mã nhóm / Khoa dùng chung</label>
-          <div class="row-gap">
-            <input type="text" id="syncWorkspace" placeholder="chung" />
-            <button type="button" id="btnSyncApply" class="btn-primary btn-sm">Áp dụng</button>
-          </div>
-        </div>
-
-        <details class="flat-fold" style="margin-top:2px; border-top:none;">
+        <details class="flat-fold admin-only" style="margin-top:2px; border-top:none;">
           <summary>
             <span>Tùy chọn máy chủ nâng cao</span>
             <svg class="chev" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
@@ -1585,6 +1857,10 @@
             <div class="input-group">
               <label class="input-label" for="syncDbUrl">Firebase Database URL</label>
               <input type="text" id="syncDbUrl" />
+            </div>
+			<div class="input-group">
+              <label class="input-label" for="syncApiKey">Firebase Web API Key</label>
+              <input type="text" id="syncApiKey" placeholder="AIzaSyAtLgbs-Y11mN8IreO4a8Qqx-p9DBdrcA8" />
             </div>
             <div class="row-gap">
               <button type="button" id="btnSyncPull" class="btn-ghost btn-sm" style="flex:1;">Tải từ mây về</button>
@@ -1604,6 +1880,28 @@
           </button>
           <input type="file" id="fileImport" accept=".json" class="hidden" />
         </div>
+
+        <div class="set-row" style="margin-top:6px; border-top:1px solid var(--border); border-bottom:none;">
+          <div class="set-row-info">
+            <div class="set-row-label" id="appVersionText">Phiên bản —</div>
+            <div class="set-row-desc" id="appUpdateStatus">Kiểm tra bản mới từ GitHub Releases</div>
+          </div>
+          <button type="button" id="btnCheckUpdate" class="btn-ghost btn-sm">Kiểm tra</button>
+        </div>
+      </div>
+
+      <!-- QUẢN LÝ NGƯỜI DÙNG & PHÂN CHIA (CHỈ ADMIN) -->
+      <div id="stabUsers" class="hidden admin-only">
+        <div class="row-gap" style="padding: 4px 2px 8px;">
+          <button type="button" id="btnNewUser" class="btn-primary btn-sm" style="flex:1;">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+            <span>Tạo tài khoản</span>
+          </button>
+          <button type="button" id="btnRefreshUsers" class="icon-btn" title="Tải lại danh sách">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+          </button>
+        </div>
+        <div id="usersList"></div>
       </div>
     </div>
   </div>
@@ -1632,7 +1930,131 @@
       </div>
     </div>
   </div>
+  <!-- MÀN HÌNH ĐĂNG NHẬP (FIREBASE AUTH) -->
+  <div id="authOverlay" class="auth-screen hidden">
+    <form id="authForm" class="auth-card">
+      <div class="auth-head">
+        <span class="auth-logo">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+        </span>
+        <div id="authTitle" class="auth-title">Đăng nhập HIS Auto-Fill</div>
+        <div id="authSub" class="auth-sub">Xác thực Firebase · Kho dữ liệu riêng từng tài khoản</div>
+      </div>
 
+      <div id="authError" class="auth-err hidden"></div>
+
+      <div id="authApiKeyWrap" class="input-group hidden">
+        <label class="input-label" for="authApiKey">Firebase Web API Key</label>
+        <input type="text" id="authApiKey" placeholder="Dán Web API Key từ Project Settings..." />
+      </div>
+
+      <div class="input-group">
+        <label class="input-label" for="authUsername">Tên đăng nhập hoặc Email</label>
+        <input type="text" id="authUsername" placeholder="VD: admin" autocomplete="username" />
+      </div>
+
+      <div class="input-group">
+        <label class="input-label" for="authPassword">Mật khẩu (tối thiểu 6 ký tự)</label>
+        <input type="password" id="authPassword" placeholder="Nhập mật khẩu..." autocomplete="current-password" />
+      </div>
+
+      <button type="submit" id="btnAuthSubmit" class="btn-primary" style="width:100%; height:34px; margin-top:2px;">Đăng nhập</button>
+    </form>
+  </div>
+
+  <!-- MODAL TẠO / SỬA TÀI KHOẢN (ADMIN) -->
+  <div id="userModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card wide">
+      <div id="userModalTitle" class="modal-title">Tạo tài khoản mới</div>
+      <div class="input-group">
+        <label class="input-label" for="umUsername">Tên đăng nhập hoặc Email</label>
+        <input type="text" id="umUsername" placeholder="VD: bs_lan hoặc bs_lan@benhvien.vn" />
+      </div>
+      <div class="input-group">
+        <label class="input-label" for="umDisplayName">Họ tên hiển thị</label>
+        <input type="text" id="umDisplayName" placeholder="VD: BS. Nguyễn Thị Lan" />
+      </div>
+      <div id="umPwdWrap" class="input-group">
+        <label class="input-label" id="umPwdLabel" for="umPassword">Mật khẩu (tối thiểu 6 ký tự)</label>
+        <input type="password" id="umPassword" placeholder="Nhập mật khẩu..." />
+      </div>
+      <div id="umPwdNote" class="set-row-desc hidden" style="margin-top:-2px;">
+        Mật khẩu do Firebase Auth quản lý (người dùng tự đổi trong mục Dữ liệu, hoặc Admin đặt lại trên Firebase Console).
+      </div>
+      <div class="input-group">
+        <label class="input-label" for="umRole">Vai trò</label>
+        <select id="umRole">
+          <option value="user">Người dùng (dữ liệu riêng)</option>
+          <option value="admin">Quản trị viên (Admin)</option>
+        </select>
+      </div>
+      <label class="toggle">
+        <input type="checkbox" id="umCanEdit" checked />
+        <span>Cho phép tự tạo & sửa mẫu đơn giản</span>
+      </label>
+      <label class="toggle">
+        <input type="checkbox" id="umActive" checked />
+        <span>Đang hoạt động (bỏ tích để khóa tài khoản)</span>
+      </label>
+      <div class="modal-actions">
+        <button type="button" id="btnUserModalCancel" class="btn-ghost btn-sm">Hủy</button>
+        <button type="button" id="btnUserModalSave" class="btn-primary btn-sm">Lưu tài khoản</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL PHÂN CHIA KỊCH BẢN (ADMIN) -->
+  <div id="assignModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card wide">
+      <div id="assignModalTitle" class="modal-title">Phân chia kịch bản</div>
+      <div id="assignModalSub" class="modal-msg"></div>
+      <div class="row-between" style="padding: 0 2px;">
+        <label class="toggle" style="font-size:11.5px; color:var(--muted);">
+          <input type="checkbox" id="assignSelectAll" />
+          <span>Chọn tất cả</span>
+        </label>
+        <span id="assignCountText" class="state-text">0 đã chọn</span>
+      </div>
+      <div id="assignChecklist" class="check-list"></div>
+      <div class="modal-actions">
+        <button type="button" id="btnAssignCancel" class="btn-ghost btn-sm">Hủy</button>
+        <button type="button" id="btnAssignSend" class="btn-primary btn-sm">Phân chia</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL ĐỔI MẬT KHẨU CÁ NHÂN -->
+  <div id="changePwdModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-title">Đổi mật khẩu</div>
+      <div class="input-group">
+        <label class="input-label" for="cpOld">Mật khẩu hiện tại</label>
+        <input type="password" id="cpOld" />
+      </div>
+      <div class="input-group">
+        <label class="input-label" for="cpNew">Mật khẩu mới (ít nhất 6 ký tự)</label>
+        <input type="password" id="cpNew" />
+      </div>
+      <div class="modal-actions">
+        <button type="button" id="btnCpCancel" class="btn-ghost btn-sm">Hủy</button>
+        <button type="button" id="btnCpSave" class="btn-primary btn-sm">Cập nhật</button>
+      </div>
+    </div>
+  </div>
+  <!-- MODAL XEM NHANH ĐƠN THUỐC & CHẠY TÁCH BƯỚC -->
+  <div id="comboPreviewModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card wide">
+      <div class="row-between">
+        <div id="pvTitle" class="modal-title" style="flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">Xem nhanh kịch bản</div>
+        <button type="button" id="btnPvClose" class="icon-btn sm" title="Đóng">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <div id="pvSub" class="set-row-desc" style="margin-top:-4px;"></div>
+      <div id="pvBody" class="pv-body"></div>
+      <div id="pvSteps" class="pv-steps"></div>
+    </div>
+  </div>
   <!-- FOOTER TRẠNG THÁI -->
   <footer id="statusBar">
     <span id="statusDot" class="dot ok"></span>
