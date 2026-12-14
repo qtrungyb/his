@@ -108,6 +108,11 @@
 
     const icdTemplates = toArray(raw.icdTemplates);
 
+    const svcTemplates = toArray(raw.svcTemplates).map((s) => ({
+      ...s,
+      services: toArray(s?.services)
+    }));
+
     const rxTemplates = toArray(raw.rxTemplates).map((r) => ({
       ...r,
       drugs: toArray(r?.drugs)
@@ -119,6 +124,8 @@
       templates,
       icdTemplates,
       icdMap: raw.icdMap && typeof raw.icdMap === 'object' ? raw.icdMap : {},
+      svcTemplates,
+      svcMap: raw.svcMap && typeof raw.svcMap === 'object' ? raw.svcMap : {},
       rxTemplates,
       rxMap: raw.rxMap && typeof raw.rxMap === 'object' ? raw.rxMap : {},
       combos,
@@ -136,7 +143,8 @@
       },
       catalog: {
         drugs: toArray(raw.catalog?.drugs),
-        icds: toArray(raw.catalog?.icds)
+        icds: toArray(raw.catalog?.icds),
+        services: toArray(raw.catalog?.services)
       },
       _meta: raw._meta && typeof raw._meta === 'object' ? raw._meta : {}
     };
@@ -476,20 +484,23 @@
       combos: [],
       templates: [],
       icdTemplates: [],
+      svcTemplates: [],
       rxTemplates: [],
       uiPrefs: { comboView: 'list', floatingBar: false, fillMode: 'skip', overwriteIcdPhu: false },
-      catalog: { drugs: [], icds: [] }
+      catalog: { drugs: [], icds: [], services: [] }
     };
 
     const next = {
       combos: [...(existing.combos || [])],
       templates: [...(existing.templates || [])],
       icdTemplates: [...(existing.icdTemplates || [])],
+      svcTemplates: [...(existing.svcTemplates || [])],
       rxTemplates: [...(existing.rxTemplates || [])],
       uiPrefs: existing.uiPrefs || { comboView: 'list', floatingBar: false, fillMode: 'skip', overwriteIcdPhu: false },
       catalog: {
         drugs: [...(existing.catalog?.drugs || [])],
-        icds: [...(existing.catalog?.icds || [])]
+        icds: [...(existing.catalog?.icds || [])],
+        services: [...(existing.catalog?.services || [])]
       }
     };
 
@@ -499,6 +510,7 @@
     selectedCombos.forEach((combo) => {
       let formId = '';
       let icdId = '';
+      let svcId = '';
       let rxId = '';
 
       const formObj = (sourceData.templates || []).find((t) => t.id === combo.formId);
@@ -513,6 +525,14 @@
       if (icdObj) {
         icdId = icdObj.id.startsWith('sh_') ? icdObj.id : `sh_${icdObj.id}`;
         upsertById(next.icdTemplates, { ...icdObj, id: icdId });
+      }
+
+      const svcObj = (sourceData.svcTemplates || []).find((s) => s.id === combo.svcId);
+      if (svcObj) {
+        svcId = svcObj.id.startsWith('sh_') ? svcObj.id : `sh_${svcObj.id}`;
+        const copy = JSON.parse(JSON.stringify(svcObj));
+        copy.id = svcId;
+        upsertById(next.svcTemplates, copy);
       }
 
       const rxObj = (sourceData.rxTemplates || []).find((r) => r.id === combo.rxId);
@@ -530,6 +550,7 @@
         name: combo.name,
         formId,
         icdId,
+        svcId,
         rxId,
         pinned: prevCombo ? Boolean(prevCombo.pinned) : Boolean(combo.pinned),
         sharedBy,

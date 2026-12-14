@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "HIS Auto-Fill Side Panel",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Tự động điền biểu mẫu web HIS từ Side Panel (Capture Form, Append, Select2, Radio, RichText, Fallback Label).",
   "permissions": [
     "sidePanel",

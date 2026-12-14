@@ -304,16 +304,17 @@
     .stack { display: flex; flex-direction: column; gap: 8px; }
 
     .sub-tabs {
-      display: grid;
-      grid-template-columns: repeat(3, 1fr);
+      display: flex;
       background: var(--surface-2);
       border-radius: 7px;
       padding: 2px;
       gap: 2px;
     }
     .sub-tabs button {
-      font-size: 11.5px;
-      padding: 4px 0;
+      flex: 1;
+      font-size: 11px;
+      padding: 4px 2px;
+      white-space: nowrap;
       border-radius: 5px;
       color: var(--muted);
       font-weight: 500;
@@ -906,7 +907,9 @@
       font-size: 11px;
       color: var(--muted);
     }
-
+	body.is-locked #btnCaptureSvc,
+    body.is-locked #btnNewSvc,
+    body.is-locked #btnCaptureRx,
     body.is-locked #mainTabs,
     body.is-locked #newSplitBtn,
     body.is-locked #btnNewMenu,
@@ -1397,11 +1400,22 @@
           <div id="caseIcdPreview" class="case-preview-list"></div>
         </div>
 
+        <div id="casePartSvc" class="case-part">
+          <div class="row-between">
+            <label class="toggle" style="font-weight:500;">
+              <input type="checkbox" id="caseChkSvc" />
+              <span>3. Chỉ định dịch vụ</span>
+            </label>
+            <span id="caseSvcMeta" class="state-text"></span>
+          </div>
+          <div id="caseSvcPreview" class="case-preview-list"></div>
+        </div>
+
         <div id="casePartRx" class="case-part">
           <div class="row-between">
             <label class="toggle" style="font-weight:500;">
               <input type="checkbox" id="caseChkRx" />
-              <span>3. Toa thuốc</span>
+              <span>4. Toa thuốc</span>
             </label>
             <span id="caseRxMeta" class="state-text"></span>
           </div>
@@ -1453,7 +1467,15 @@
         </div>
 
         <div class="input-group">
-          <label class="input-label" for="comboRxSelect">Bước 3 · Đơn thuốc mẫu</label>
+          <label class="input-label" for="comboSvcSelect">Bước 3 · Chỉ định dịch vụ (CLS)</label>
+          <div class="row-gap">
+            <select id="comboSvcSelect" style="flex:1;"></select>
+            <button type="button" id="btnQuickEditSvc" class="icon-btn" title="Sửa nhanh bộ dịch vụ"></button>
+          </div>
+        </div>
+
+        <div class="input-group">
+          <label class="input-label" for="comboRxSelect">Bước 4 · Đơn thuốc mẫu</label>
           <div class="row-gap">
             <select id="comboRxSelect" style="flex:1;"></select>
             <button type="button" id="btnQuickEditRx" class="icon-btn" title="Sửa nhanh đơn thuốc"></button>
@@ -1477,6 +1499,7 @@
       <div class="sub-tabs" id="subTabs">
         <button type="button" data-sub="form" class="active">Biểu mẫu</button>
         <button type="button" data-sub="icd">Mã bệnh</button>
+        <button type="button" data-sub="svc">Dịch vụ</button>
         <button type="button" data-sub="rx">Đơn thuốc</button>
       </div>
 
@@ -1498,7 +1521,13 @@
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
         </button>
       </div>
-
+	  <div id="svcBar" class="row-gap hidden">
+        <input type="text" id="svcSearchInput" placeholder="Tìm bộ dịch vụ, tên XN, CĐHA..." />
+        <button type="button" id="btnCaptureSvc" class="btn-soft btn-sm" title="Quét bảng Chỉ định dịch vụ đang mở trên HIS">Lấy HIS</button>
+        <button type="button" id="btnNewSvc" class="icon-btn" title="Tạo bộ chỉ định dịch vụ mới">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+        </button>
+      </div>
       <div id="rxBar" class="row-gap hidden">
         <input type="text" id="rxSearchInput" placeholder="Tìm đơn thuốc, mã thuốc..." />
         <button type="button" id="btnCaptureRx" class="btn-soft btn-sm" title="Quét bảng Toa cấp đang kê trên HIS">Lấy HIS</button>
@@ -1593,7 +1622,46 @@
           </div>
         </div>
       </div>
+	  <!-- CHỈ ĐỊNH DỊCH VỤ (CLS) -->
+      <div id="subSvc" class="hidden">
+        <div id="svcList" class="flat-list"></div>
 
+        <div id="svcEditorView" class="editor hidden">
+          <div class="editor-head">
+            <span id="svcEditorTitle">Bộ chỉ định dịch vụ</span>
+            <button type="button" id="btnSvcCancel" class="icon-btn sm" title="Đóng">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+            </button>
+          </div>
+
+          <div class="grid-icd" style="grid-template-columns: 1fr 94px;">
+            <div class="input-group">
+              <label class="input-label" for="svcName">Tên bộ chỉ định</label>
+              <input type="text" id="svcName" placeholder="VD: Xét nghiệm cơ bản + XQ ngực" />
+            </div>
+            <div class="input-group">
+              <label class="input-label" for="svcDefaultDt">Đối tượng</label>
+              <input type="text" id="svcDefaultDt" list="dlDoiTuong" placeholder="Bảo hiểm" />
+            </div>
+          </div>
+
+          <span class="input-label" style="padding:0 2px;">Dịch vụ trong bộ (kéo đổi thứ tự · mũi tên chỉnh Đối tượng / Phòng)</span>
+          <div id="svcItemsContainer" class="stack" style="gap:6px;"></div>
+
+          <button type="button" id="btnAddSvcItem" class="btn-ghost btn-sm">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+            <span>Thêm dịch vụ</span>
+          </button>
+
+          <div class="editor-footer">
+            <span></span>
+            <div class="row-gap">
+              <button type="button" id="btnSvcCancel2" class="btn-ghost btn-sm">Hủy</button>
+              <button type="button" id="btnSvcSave" class="btn-primary btn-sm">Lưu bộ DV</button>
+            </div>
+          </div>
+        </div>
+      </div>
       <!-- ĐƠN THUỐC -->
       <div id="subRx" class="hidden">
         <div id="rxList" class="flat-list"></div>
@@ -1767,13 +1835,25 @@
           </button>
         </div>
 
-        <div class="row-gap" style="padding: 2px 2px 8px;">
-          <button type="button" id="btnGuidedIcd" class="btn-soft btn-sm" style="flex:1;">Nối nhanh Mã bệnh</button>
-          <button type="button" id="btnGuidedRx" class="btn-soft btn-sm" style="flex:1;">Nối nhanh Kê đơn</button>
+        <div class="row-gap" style="padding: 2px 2px 8px; gap: 4px;">
+          <button type="button" id="btnGuidedIcd" class="btn-soft btn-sm" style="flex:1; padding:5px 4px;">Nối ICD</button>
+          <button type="button" id="btnGuidedSvc" class="btn-soft btn-sm" style="flex:1; padding:5px 4px;">Nối Dịch vụ</button>
+          <button type="button" id="btnGuidedRx" class="btn-soft btn-sm" style="flex:1; padding:5px 4px;">Nối Kê đơn</button>
         </div>
 
         <div id="coreHisMapList"></div>
-
+		<details id="svcHisDetails" class="flat-fold">
+          <summary>
+            <span>Các ô chỉ định dịch vụ (CLS)</span>
+            <div class="row-gap">
+              <span id="svcHisCount" class="state-text">0/7</span>
+              <svg class="chev" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+            </div>
+          </summary>
+          <div class="flat-fold-body">
+            <div id="svcHisMapList"></div>
+          </div>
+        </details>
         <details id="extraHisDetails" class="flat-fold">
           <summary>
             <span>Các ô kê đơn & chuyển tab khác</span>
@@ -2064,7 +2144,8 @@
   <datalist id="dlIcdCatalog"></datalist>
   <datalist id="dlIcdPhuCatalog"></datalist>
   <datalist id="dlDrugCatalog"></datalist>
-
+  <datalist id="dlSvcCatalog"></datalist>
+  <datalist id="dlDoiTuong"><option value="Bảo hiểm"></option><option value="Thu phí"></option><option value="Yêu cầu"></option></datalist>
   <script src="firebase-sync.js"></script>
   <script src="sidepanel.js"></script>
 </body>

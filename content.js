@@ -1,5 +1,5 @@
 (() => {
-  if (window.__HIS_AUTOFILL__?.version === 10) return;
+  if (window.__HIS_AUTOFILL__?.version === 11) return;
 
   let lastSnapshot = [];
   let isPicking = false;
@@ -14,6 +14,7 @@
     combos: 'his_autofill_combos_v1',
     uiPrefs: 'his_autofill_ui_prefs_v1',
     icdMap: 'his_autofill_icd_map_v1',
+	svcMap: 'his_autofill_svc_map_v1',
     rxMap: 'his_autofill_rx_map_v1',
     recSession: 'his_autofill_rec_session_v1',
     auth: 'his_autofill_auth_v1'
@@ -1010,7 +1011,205 @@
     rxAborted = true;
     return { stopped: true };
   }
+  // =========================================================================
+  // 5B. ĐIỀN & QUÉT NGƯỢC CHỈ ĐỊNH DỊCH VỤ (CLS)
+  // =========================================================================
 
+  function normalizeServiceQty(raw) {
+    const cleaned = String(raw || '').trim().replace(',', '.');
+    if (!cleaned) return '';
+    const num = Number(cleaned);
+    if (!Number.isNaN(num) && num > 0) return String(num);
+    return (cleaned.match(/[\d.]+/)?.[0] || cleaned).trim();
+  }
+
+  function detectServiceTableColumns(table) {
+    const headerRow =
+      table.querySelector('thead tr:last-child') ||
+      table.querySelector('thead tr') ||
+      table.querySelector('tr');
+    if (!headerRow) return null;
+
+    const headers = Array.from(headerRow.children).map((th) => normalize(th.textContent));
+    const joined = headers.join(' | ');
+    if (joined.includes('tên thuốc') || joined.includes('liều dùng') || joined.includes('cách dùng')) return null;
+
+    const cols = {};
+    headers.forEach((h, idx) => {
+      if (!h) return;
+      if (cols.dichVu === undefined && (h === 'dịch vụ' || h.startsWith('dịch vụ') || h.includes('tên dịch vụ'))) {
+        cols.dichVu = idx;
+      } else if (cols.chiTiet === undefined && (h === 'chi tiết' || h.includes('mô tả') || h.includes('chi tiết'))) {
+        cols.chiTiet = idx;
+      } else if (cols.doiTuong === undefined && h.includes('đối tượng')) {
+        cols.doiTuong = idx;
+      } else if (cols.soLuong === undefined && (h === 'sl' || h.includes('số lượng'))) {
+        cols.soLuong = idx;
+      } else if (cols.noiThucHien === undefined && (h.includes('nơi thực hiện') || h.includes('phòng thực hiện'))) {
+        cols.noiThucHien = idx;
+      }
+    });
+
+    const hasMeta = cols.doiTuong !== undefined || cols.noiThucHien !== undefined || cols.chiTiet !== undefined || cols.soLuong !== undefined;
+    return cols.dichVu !== undefined && hasMeta ? { cols, headerRow } : null;
+  }
+
+  function captureServices({ map = {} }) {
+    let targetTable = null;
+    let detected = null;
+
+    if (map.svcTable) {
+      try {
+        const el = document.querySelector(map.svcTable);
+        targetTable = el?.tagName === 'TABLE' ? el : el?.closest('table') || el?.querySelector('table');
+        if (targetTable) detected = detectServiceTableColumns(targetTable);
+      } catch {}
+    }
+
+    if (!targetTable) {
+      const visibleTables = Array.from(document.querySelectorAll('table')).filter((t) => {
+        if (!isVisible(t)) return false;
+        if (t.closest('.select2-container, .select2-dropdown, #select2-drop')) return false;
+        return true;
+      });
+      for (const tbl of visibleTables) {
+        const info = detectServiceTableColumns(tbl);
+        if (info) {
+          targetTable = tbl;
+          detected = info;
+          break;
+        }
+      }
+    }
+
+    if (!targetTable || !detected) return { matchedFrame: false };
+
+    const { cols, headerRow } = detected;
+    const rows = targetTable.tBodies?.length
+      ? Array.from(targetTable.tBodies).flatMap((tb) => Array.from(tb.rows))
+      : Array.from(targetTable.querySelectorAll('tr')).filter((tr) => tr !== headerRow);
+
+    const services = [];
+    for (const tr of rows) {
+      if (!isVisible(tr)) continue;
+      const cells = Array.from(tr.cells);
+      // Bỏ qua dòng tiêu đề nhóm (VD: "Chẩn đoán hình ảnh (1)", "Xét nghiệm (7)")
+      if (cells.length <= cols.dichVu || cells.length < 3) continue;
+
+      const rawDv = getCellText(cells[cols.dichVu]);
+      const normDv = normalize(rawDv);
+      if (!rawDv || normDv.includes('không có dữ liệu') || normDv.includes('tổng cộng') || normDv.includes('thời gian thực hiện')) {
+        continue;
+      }
+
+      // Tách dạng "(23.0028.1370) Tổng phân tích tế bào máu..." -> mã + tên
+      const m = rawDv.match(/^\(([^)]+)\)\s*(.*)$/);
+      const dichVu = m ? m[1].trim() : rawDv;
+      const tenDichVu = m && m[2] ? m[2].trim() : rawDv;
+
+      const doiTuong = cols.doiTuong !== undefined ? getCellText(cells[cols.doiTuong]) : '';
+      const chiTiet = cols.chiTiet !== undefined ? getCellText(cells[cols.chiTiet]) : '';
+      const soLuong = cols.soLuong !== undefined ? normalizeServiceQty(getCellText(cells[cols.soLuong])) : '1';
+      const noiThucHien = cols.noiThucHien !== undefined ? getCellText(cells[cols.noiThucHien]) : '';
+
+      services.push({
+        doiTuong,
+        dichVu,
+        tenDichVu,
+        chiTiet,
+        soLuong: soLuong || '1',
+        noiThucHien
+      });
+    }
+
+    if (services.length > 0) highlight(targetTable, '#2563eb', `Đã quét ${services.length} dịch vụ`);
+    return { matchedFrame: true, services };
+  }
+
+  async function waitForServiceCleared(dichVuSelector, timeoutMs = 3500) {
+    const el = document.querySelector(dichVuSelector);
+    if (!el) return;
+    const container = getSelect2Container(el);
+    const start = Date.now();
+
+    while (Date.now() - start < timeoutMs) {
+      if (rxAborted) return;
+      const txt = container ? normalize(getSelect2Text(container)) : normalize(el.value);
+      if (!txt || txt === 'dịch vụ' || txt === 'chọn dịch vụ') {
+        await sleep(220);
+        return;
+      }
+      await sleep(140);
+    }
+  }
+
+  async function fillServices({ map = {}, services = [] }) {
+    const hasDv = Boolean(map.dichVu && document.querySelector(map.dichVu));
+    const hasBtn = Boolean(map.btnChon && document.querySelector(map.btnChon));
+    if (!hasDv || !hasBtn) return { matchedFrame: false };
+
+    rxAborted = false;
+    let success = 0;
+    const failed = [];
+
+    for (let i = 0; i < services.length; i++) {
+      if (rxAborted) break;
+      const s = services[i];
+
+      if (s.doiTuong && map.doiTuong) {
+        const okDt = await selectHisDropdown(map.doiTuong, s.doiTuong, { skipIfMatched: true });
+        if (!okDt) {
+          failed.push(`DV #${i + 1}: không chọn được đối tượng "${s.doiTuong}"`);
+          continue;
+        }
+        await sleep(220);
+      }
+
+      if (rxAborted) break;
+
+      const okDv = await selectHisDropdown(map.dichVu, s.dichVu);
+      if (!okDv) {
+        failed.push(`DV #${i + 1}: không tìm thấy "${s.tenDichVu || s.dichVu}"`);
+        continue;
+      }
+      await sleep(340);
+
+      if (rxAborted) break;
+
+      if (s.chiTiet && map.chiTiet) {
+        await fillQuickInput(map.chiTiet, s.chiTiet);
+      }
+
+      if (s.soLuong && map.soLuong) {
+        const slEl = document.querySelector(map.soLuong);
+        const curQty = normalizeServiceQty(slEl?.value);
+        const targetQty = normalizeServiceQty(s.soLuong);
+        if (targetQty && curQty !== targetQty) {
+          await fillQuickInput(map.soLuong, targetQty);
+        }
+      }
+
+      if (s.noiThucHien && map.noiThucHien) {
+        await selectHisDropdown(map.noiThucHien, s.noiThucHien, { skipIfMatched: true });
+        await sleep(160);
+      }
+
+      if (rxAborted) break;
+
+      const btnChon = document.querySelector(map.btnChon);
+      if (!btnChon) {
+        failed.push(`DV #${i + 1}: mất nút Chọn`);
+        continue;
+      }
+      btnChon.click();
+      highlight(btnChon, '#2563eb');
+      success++;
+
+      await waitForServiceCleared(map.dichVu, 3500);
+    }
+
+    return { matchedFrame: true, success, total: services.length, failed, aborted: rxAborted };
+  }
   // =========================================================================
   // 6. BỘ MÁY ĐIỀN BIỂU MẪU & HOÀN TÁC
   // =========================================================================
@@ -1834,7 +2033,7 @@
   // 10. LIVE RECORDER XUYÊN TAB (TỰ GHI THAO TÁC KHÁM, MÃ BỆNH & KÊ ĐƠN)
   // =========================================================================
 
-  let recState = { active: false, icdMap: {}, rxMap: {} };
+  let recState = { active: false, icdMap: {}, svcMap: {}, rxMap: {} };
 
   function matchesSelectorSafe(el, sel) {
     if (!el || !sel) return false;
@@ -1852,6 +2051,12 @@
 
   function isReservedRecElement(el) {
     const reserved = [
+	  recState.svcMap.doiTuong,
+      recState.svcMap.dichVu,
+      recState.svcMap.chiTiet,
+      recState.svcMap.soLuong,
+      recState.svcMap.noiThucHien,
+      recState.svcMap.btnChon,
       recState.icdMap.benhChinh,
       recState.icdMap.benhPhu,
       recState.rxMap.kho,
@@ -1946,7 +2151,33 @@
     if (!recState.active || isPicking) return;
     const target = e.target;
     if (!target || target.nodeType !== 1) return;
+	// 0. Khi bác sĩ bấm nút "Chọn" trên khung Chỉ định dịch vụ -> chụp trước khi HIS xóa trắng
+    if (recState.svcMap.btnChon && matchesSelectorSafe(target, recState.svcMap.btnChon)) {
+      const dvInfo = readQuickVal(recState.svcMap.dichVu);
+      if (!dvInfo.value) return;
 
+      const mParen = dvInfo.value.match(/^\(([^)]+)\)\s*(.*)$/);
+      const parts = dvInfo.value.split(/\s+[-–]\s+/);
+      const codeCandidate = mParen
+        ? mParen[1].trim()
+        : parts.length > 1 && /^[\w./-]{3,24}$/.test(parts[0].trim())
+        ? parts[0].trim()
+        : dvInfo.value;
+      const tenDv = mParen && mParen[2] ? mParen[2].trim() : dvInfo.label;
+
+      const service = {
+        doiTuong: readQuickVal(recState.svcMap.doiTuong).value,
+        dichVu: codeCandidate,
+        tenDichVu: tenDv,
+        chiTiet: readQuickVal(recState.svcMap.chiTiet).value,
+        soLuong: normalizeServiceQty(readQuickVal(recState.svcMap.soLuong).value) || '1',
+        noiThucHien: readQuickVal(recState.svcMap.noiThucHien).value
+      };
+
+      sendRecEvent({ kind: 'service', service });
+      showToast(`● Đã ghi dịch vụ: ${service.tenDichVu || service.dichVu}`, '#dc2626');
+      return;
+    }
     // 1. Khi bác sĩ bấm nút "Chọn" trên khung Kê đơn -> chụp nguyên dòng thuốc TRƯỚC khi HIS xóa trắng
     if (recState.rxMap.btnChon && matchesSelectorSafe(target, recState.rxMap.btnChon)) {
       const thuocInfo = readQuickVal(recState.rxMap.thuoc);
@@ -2009,9 +2240,11 @@
       const data = await chrome.storage.local.get([
         STORAGE_KEYS.recSession,
         STORAGE_KEYS.icdMap,
+        STORAGE_KEYS.svcMap,
         STORAGE_KEYS.rxMap
       ]);
       recState.icdMap = data[STORAGE_KEYS.icdMap] || {};
+      recState.svcMap = data[STORAGE_KEYS.svcMap] || {};
       recState.rxMap = data[STORAGE_KEYS.rxMap] || {};
       applyRecorderState(Boolean(data[STORAGE_KEYS.recSession]?.active));
     } catch {}
@@ -2020,7 +2253,7 @@
   syncRecorderFromStorage();
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== 'local') return;
-    if (changes[STORAGE_KEYS.recSession] || changes[STORAGE_KEYS.icdMap] || changes[STORAGE_KEYS.rxMap]) {
+    if (changes[STORAGE_KEYS.recSession] || changes[STORAGE_KEYS.icdMap] || changes[STORAGE_KEYS.svcMap] || changes[STORAGE_KEYS.rxMap]) {
       syncRecorderFromStorage();
     }
   });
@@ -2275,6 +2508,33 @@
         keywords: ['ten thuoc', 'chon thuoc', 'ma thuoc', 'thuocid', 'thuoc id', 'hoat chat', 'duoc pham', 'tenthuoc', 'mathuoc', 'thuoc'],
         reject: ['loai thuoc', 'nhom thuoc', 'don thuoc', 'lieu dung', 'cach dung', 'kho thuoc', 'kho xuat', 'kho cap', 'ma kho', 'chon kho', 'quay thuoc', 'benh']
       },
+	  {
+        group: 'svc',
+        key: 'dichVu',
+        badge: 'Ô Dịch vụ',
+        preferS2: true,
+        exact: ['dich vu', 'ten dich vu', 'chon dich vu', 'ma dich vu'],
+        keywords: ['dich vu', 'dichvu', 'ten dich vu', 'chon dich vu', 'ma dich vu', 'dichvuid'],
+        reject: ['thuoc', 'kho', 'benh', 'nhom dich vu', 'loai dich vu', 'chi dinh mau']
+      },
+      {
+        group: 'svc',
+        key: 'chiTiet',
+        badge: 'Mô tả chi tiết',
+        preferS2: false,
+        exact: ['mo ta chi tiet', 'chi tiet'],
+        keywords: ['mo ta chi tiet', 'motachitiet', 'chi tiet dich vu'],
+        reject: ['thuoc', 'lieu dung', 'cach dung', 'loi dan']
+      },
+      {
+        group: 'svc',
+        key: 'noiThucHien',
+        badge: 'Nơi thực hiện',
+        preferS2: true,
+        exact: ['noi thuc hien', 'phong thuc hien'],
+        keywords: ['noi thuc hien', 'noithuchien', 'phong thuc hien', 'phongthuchien'],
+        reject: ['kho', 'thuoc', 'benh']
+      },
       {
         group: 'rx',
         key: 'soLuong',
@@ -2402,19 +2662,76 @@
       });
     });
 
-    // Nút "Chọn" đẩy thuốc xuống toa
-    const anchorRxEl = best['rx.thuoc']?.visualEl || best['rx.soLuong']?.visualEl || null;
-    const anchorRect = anchorRxEl ? anchorRxEl.getBoundingClientRect() : null;
+    // Ghép các ô chung tên (Đối tượng, Số lượng, Nút Chọn) theo vị trí gần nhất với Dịch vụ vs Thuốc
+    const anchorSvcEl = best['svc.dichVu']?.visualEl || null;
+    const anchorSvcRect = anchorSvcEl ? anchorSvcEl.getBoundingClientRect() : null;
+    const anchorRxEl = best['rx.thuoc']?.visualEl || null;
+    const anchorRxRect = anchorRxEl ? anchorRxEl.getBoundingClientRect() : null;
+
+    // 1. Ô Đối tượng & Số lượng thuộc khung Chỉ định dịch vụ (nằm cùng hàng với Ô Dịch vụ)
+    if (anchorSvcRect) {
+      candidates.forEach((c) => {
+        const r = c.visualEl.getBoundingClientRect();
+        const dy = Math.abs(r.top - anchorSvcRect.top);
+        if (dy > 90) return;
+
+        // Ô Đối tượng nằm bên trái ô Dịch vụ (hoặc chứa chữ Bảo hiểm / Thu phí / Đối tượng)
+        if (
+          (c.isSelect2 || c.el.tagName === 'SELECT') &&
+          c.el !== best['svc.dichVu']?.el &&
+          c.el !== best['svc.noiThucHien']?.el &&
+          (c.combined.includes('doi tuong') || c.combined.includes('bao hiem') || c.combined.includes('thu phi') || r.left < anchorSvcRect.left)
+        ) {
+          const score = 55 + (c.combined.includes('doi tuong') || c.combined.includes('bao hiem') ? 25 : 0) + Math.max(0, 20 - Math.round(dy / 4));
+          const selector = buildAutoSelector(c.el);
+          if (selector) recordBest('svc', 'doiTuong', { selector, score, badge: 'Đối tượng DV', visualEl: c.visualEl, el: c.el });
+        }
+
+        // Ô Số lượng nằm cùng hàng với ô Dịch vụ (thường ngay bên phải Mô tả chi tiết)
+        const isQtyInput =
+          !c.isSelect2 &&
+          c.el.tagName === 'INPUT' &&
+          (c.combined.includes('so luong') || c.combined.includes('soluong') || /(?:^|\b)sl(?:\b|$)/.test(c.combined) || /^\d+$/.test((c.el.value || '').trim()));
+        if (isQtyInput && c.el !== best['svc.chiTiet']?.el && r.left > anchorSvcRect.left) {
+          const distToSvc = Math.hypot(r.left - anchorSvcRect.left, dy * 3);
+          const distToRx = anchorRxRect ? Math.hypot(r.left - anchorRxRect.left, Math.abs(r.top - anchorRxRect.top) * 3) : 99999;
+          if (distToSvc < distToRx) {
+            const selector = buildAutoSelector(c.el);
+            if (selector) recordBest('svc', 'soLuong', { selector, score: 65, badge: 'SL Dịch vụ', visualEl: c.visualEl, el: c.el });
+          }
+        }
+      });
+
+      // Nếu rx.soLuong lỡ bắt nhầm ô SL của khung Dịch vụ, gỡ ra và chọn lại ô gần ô Thuốc hơn
+      if (best['rx.soLuong'] && best['svc.soLuong'] && best['rx.soLuong'].el === best['svc.soLuong'].el) {
+        delete best['rx.soLuong'];
+        if (anchorRxRect) {
+          candidates.forEach((c) => {
+            if (c.el === best['svc.soLuong'].el || c.isSelect2 || c.el.tagName !== 'INPUT') return;
+            if (!c.combined.includes('so luong') && !c.combined.includes('soluong') && !/(?:^|\b)sl(?:\b|$)/.test(c.combined)) return;
+            const r = c.visualEl.getBoundingClientRect();
+            const dy = Math.abs(r.top - anchorRxRect.top);
+            if (dy < 110) {
+              const selector = buildAutoSelector(c.el);
+              if (selector) recordBest('rx', 'soLuong', { selector, score: 70 - Math.round(dy / 5), badge: 'Số lượng', visualEl: c.visualEl, el: c.el });
+            }
+          });
+        }
+      }
+    }
+
+    // 2. Nút "Chọn" riêng cho từng khung (Dịch vụ & Kê đơn) dựa theo khoảng cách gần nhất
     const buttons = Array.from(document.querySelectorAll('button, input[type="button"], input[type="submit"], a.btn, a[role="button"]')).filter((b) =>
       isVisible(b)
     );
 
-    if (anchorRxEl) {
+    const matchChooseBtn = (anchorEl, anchorRect, otherRect, group, badgeText) => {
+      if (!anchorEl || !anchorRect) return;
       buttons.forEach((btn) => {
         const txt = normViText(btn.textContent || btn.value || btn.getAttribute('title') || '');
         const attr = normViText(`${btn.id || ''} ${btn.className || ''}`);
         if (!txt && !attr) return;
-        if (['huy', 'dong', 'xoa', 'in don', 'in toa', 'ket thuc', 'luu don', 'thoat'].some((rj) => txt.includes(rj))) return;
+        if (['huy', 'dong', 'xoa', 'in don', 'in toa', 'ket thuc', 'luu don', 'thoat', 'chi dinh mau'].some((rj) => txt.includes(rj))) return;
 
         let score = 0;
         if (['chon', 'them', 'them thuoc', '+ chon', '+ them'].includes(txt)) score += 60;
@@ -2423,35 +2740,54 @@
         if (score <= 0) return;
 
         const r = btn.getBoundingClientRect();
-        const dist = Math.hypot(r.left - anchorRect.left, r.top - anchorRect.top);
-        if (dist < 650) score += Math.round((650 - dist) / 20);
-        if (anchorRxEl.closest('form, .panel, .card, .modal, .tab-pane')?.contains(btn)) score += 20;
+        const dy = Math.abs(r.top - anchorRect.top);
+        const dist = Math.hypot(r.left - anchorRect.left, dy * 3);
+        if (otherRect) {
+          const otherDist = Math.hypot(r.left - otherRect.left, Math.abs(r.top - otherRect.top) * 3);
+          if (otherDist < dist) return;
+        }
+        if (dy > 140) return;
+
+        score += Math.max(0, Math.round((800 - dist) / 20));
+        if (anchorEl.closest('form, .panel, .card, .modal, .tab-pane')?.contains(btn)) score += 18;
 
         const selector = buildAutoSelector(btn);
-        if (selector) recordBest('rx', 'btnChon', { selector, score, badge: 'Nút Chọn', visualEl: btn, el: btn });
+        if (selector) recordBest(group, 'btnChon', { selector, score, badge: badgeText, visualEl: btn, el: btn });
       });
-    }
+    };
 
-    // Bảng Toa cấp
-    const tableKeywords = ['ten thuoc', 'thuoc', 'so luong', 'sl', 'don vi', 'dvt', 'lieu dung', 'cach dung', 'so ngay', 'kho'];
+    matchChooseBtn(anchorSvcEl, anchorSvcRect, anchorRxRect, 'svc', 'Nút Chọn DV');
+    matchChooseBtn(anchorRxEl, anchorRxRect, anchorSvcRect, 'rx', 'Nút Chọn Thuốc');
+
+    // 3. Bảng Dịch vụ & Bảng Toa cấp
+    const rxTableKeywords = ['ten thuoc', 'thuoc', 'so luong', 'sl', 'don vi', 'dvt', 'lieu dung', 'cach dung', 'so ngay', 'kho'];
+    const svcTableKeywords = ['dich vu', 'chi tiet', 'doi tuong', 'so luong', 'noi thuc hien', 'trang thai'];
     Array.from(document.querySelectorAll('table')).forEach((tbl) => {
-      if (!isVisible(tbl)) return;
+      if (!isVisible(tbl) || tbl.closest('.select2-container, .select2-dropdown, #select2-drop')) return;
       const headCells = Array.from(tbl.querySelectorAll('thead th, thead td, tr:first-child th'));
       if (!headCells.length) return;
       const headText = normViText(headCells.map((c) => c.textContent).join(' | '));
 
-      let matched = 0;
-      tableKeywords.forEach((kw) => {
+      let rxMatched = 0;
+      rxTableKeywords.forEach((kw) => {
         const has = kw.length <= 3 ? new RegExp(`(?:^|\\b)${kw}(?:\\b|$)`).test(headText) : headText.includes(kw);
-        if (has) matched++;
+        if (has) rxMatched++;
       });
-
-      if (matched >= 2 && (headText.includes('thuoc') || headText.includes('hoat chat'))) {
+      if (rxMatched >= 2 && (headText.includes('thuoc') || headText.includes('hoat chat'))) {
         const selector = buildAutoSelector(tbl);
-        if (selector) recordBest('rx', 'rxTable', { selector, score: 40 + matched * 15, badge: 'Bảng Toa cấp', visualEl: tbl, el: tbl });
+        if (selector) recordBest('rx', 'rxTable', { selector, score: 40 + rxMatched * 15, badge: 'Bảng Toa cấp', visualEl: tbl, el: tbl });
+        return;
+      }
+
+      let svcMatched = 0;
+      svcTableKeywords.forEach((kw) => {
+        if (headText.includes(kw)) svcMatched++;
+      });
+      if (svcMatched >= 2 && headText.includes('dich vu')) {
+        const selector = buildAutoSelector(tbl);
+        if (selector) recordBest('svc', 'svcTable', { selector, score: 45 + svcMatched * 15, badge: 'Bảng Dịch vụ', visualEl: tbl, el: tbl });
       }
     });
-
     // Nút tab Kê đơn
     const tabCandidates = Array.from(
       document.querySelectorAll('[role="tab"], .nav-tabs a, .nav-tabs button, .nav-pills a, ul.nav li a, .tab-header button, .tab-item')
@@ -2469,7 +2805,7 @@
       if (selector) recordBest('comboConfig', 'rxTabBtn', { selector, score, badge: 'Tab Kê đơn', visualEl: tabEl, el: tabEl });
     });
 
-    const out = { icd: {}, rx: {}, comboConfig: {} };
+    const out = { icd: {}, svc: {}, rx: {}, comboConfig: {} };
     const highlights = [];
 
     Object.entries(best).forEach(([mapKey, info]) => {
@@ -2532,8 +2868,27 @@
     return res;
   }
 
+  async function fillServicesWithHeal(payload = {}) {
+    const map = { ...(payload.map || {}) };
+    const healedSvcMap = {};
+
+    if (!safeFindEl(map.dichVu) || !safeFindEl(map.btnChon)) {
+      const det = autoDetectHisFields({ silent: true })?.detected?.svc || {};
+      Object.entries(det).forEach(([k, info]) => {
+        if (info?.selector && !safeFindEl(map[k])) {
+          map[k] = info.selector;
+          healedSvcMap[k] = info.selector;
+        }
+      });
+    }
+
+    const res = await fillServices({ ...payload, map });
+    if (res?.matchedFrame && Object.keys(healedSvcMap).length) res.healedSvcMap = healedSvcMap;
+    return res;
+  }
+
   window.__HIS_AUTOFILL__ = {
-    version: 10,
+    version: 11,
     autoDetectHisFields,
     showToast,
     setFloatingRunning,
@@ -2541,11 +2896,13 @@
     undo,
     captureForm,
     captureDiagnosis,
+    captureServices,
     capturePrescription,
     testField,
     startPicker,
     stopPicker,
     fillDiagnosis: fillDiagnosisWithHeal,
+    fillServices: fillServicesWithHeal,
     fillPrescription: fillPrescriptionWithHeal,
     stopPrescription
   };

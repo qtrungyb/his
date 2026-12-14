@@ -6,6 +6,8 @@ const STORAGE_KEYS = {
   templates: 'his_autofill_templates_v1',
   icdTemplates: 'his_autofill_icd_templates_v1',
   icdMap: 'his_autofill_icd_map_v1',
+  svcTemplates: 'his_autofill_svc_templates_v1',
+  svcMap: 'his_autofill_svc_map_v1',
   rxTemplates: 'his_autofill_rx_templates_v1',
   rxMap: 'his_autofill_rx_map_v1',
   uiPrefs: 'his_autofill_ui_prefs_v1',
@@ -32,10 +34,12 @@ async function syncFromCloudInBackground() {
 
     const localData = await chrome.storage.local.get([
       STORAGE_KEYS.icdMap,
+      STORAGE_KEYS.svcMap, // + Dịch vụ
       STORAGE_KEYS.rxMap,
       STORAGE_KEYS.comboConfig
     ]);
     const nextIcdMap = { ...(localData[STORAGE_KEYS.icdMap] || {}) };
+    const nextSvcMap = { ...(localData[STORAGE_KEYS.svcMap] || {}) }; // + Dịch vụ
     const nextRxMap = { ...(localData[STORAGE_KEYS.rxMap] || {}) };
     const nextComboCfg = { rxTabBtn: '', tabDelayMs: 600, ...(localData[STORAGE_KEYS.comboConfig] || {}) };
 
@@ -47,6 +51,7 @@ async function syncFromCloudInBackground() {
         STORAGE_KEYS.combos,
         STORAGE_KEYS.templates,
         STORAGE_KEYS.icdTemplates,
+        STORAGE_KEYS.svcTemplates, // + Dịch vụ
         STORAGE_KEYS.rxTemplates,
         STORAGE_KEYS.catalog
       ]);
@@ -60,6 +65,10 @@ async function syncFromCloudInBackground() {
         Object.entries(gData.icdMap || {}).forEach(([k, v]) => {
           if (String(v || '').trim() && !String(nextIcdMap[k] || '').trim()) nextIcdMap[k] = v;
         });
+        // + Dịch vụ
+        Object.entries(gData.svcMap || {}).forEach(([k, v]) => {
+          if (String(v || '').trim() && !String(nextSvcMap[k] || '').trim()) nextSvcMap[k] = v;
+        });
         Object.entries(gData.rxMap || {}).forEach(([k, v]) => {
           if (String(v || '').trim() && !String(nextRxMap[k] || '').trim()) nextRxMap[k] = v;
         });
@@ -68,6 +77,7 @@ async function syncFromCloudInBackground() {
 
     const toSave = {
       [STORAGE_KEYS.icdMap]: nextIcdMap,
+      [STORAGE_KEYS.svcMap]: nextSvcMap, // + Dịch vụ
       [STORAGE_KEYS.rxMap]: nextRxMap,
       [STORAGE_KEYS.comboConfig]: nextComboCfg
     };
@@ -85,9 +95,10 @@ async function syncFromCloudInBackground() {
       toSave[STORAGE_KEYS.combos] = remote.combos;
       toSave[STORAGE_KEYS.templates] = remote.templates;
       toSave[STORAGE_KEYS.icdTemplates] = remote.icdTemplates;
+      toSave[STORAGE_KEYS.svcTemplates] = remote.svcTemplates || []; // + Dịch vụ
       toSave[STORAGE_KEYS.rxTemplates] = remote.rxTemplates;
       toSave[STORAGE_KEYS.uiPrefs] = remote.uiPrefs;
-      toSave[STORAGE_KEYS.catalog] = remote.catalog || { drugs: [], icds: [] };
+      toSave[STORAGE_KEYS.catalog] = remote.catalog || { drugs: [], icds: [], services: [] }; // + Dịch vụ
     }
 
     await chrome.storage.local.set(toSave);
@@ -109,13 +120,13 @@ async function ensureContentScript(tabId) {
   try {
     checkRes = await chrome.scripting.executeScript({
       target,
-      func: () => window.__HIS_AUTOFILL__?.version === 10
+      func: () => window.__HIS_AUTOFILL__?.version === 11
     });
   } catch {
     target = { tabId, allFrames: false };
     checkRes = await chrome.scripting.executeScript({
       target,
-      func: () => window.__HIS_AUTOFILL__?.version === 10
+      func: () => window.__HIS_AUTOFILL__?.version === 11
     });
   }
 
@@ -227,6 +238,8 @@ async function runComboOnTab(tabId, { comboId = null, slotIndex = null, steps = 
   const templates = Array.isArray(data[STORAGE_KEYS.templates]) ? data[STORAGE_KEYS.templates] : [];
   const icdTemplates = Array.isArray(data[STORAGE_KEYS.icdTemplates]) ? data[STORAGE_KEYS.icdTemplates] : [];
   let icdMap = data[STORAGE_KEYS.icdMap] || {};
+  const svcTemplates = Array.isArray(data[STORAGE_KEYS.svcTemplates]) ? data[STORAGE_KEYS.svcTemplates] : [];
+  let svcMap = data[STORAGE_KEYS.svcMap] || {};
   const rxTemplates = Array.isArray(data[STORAGE_KEYS.rxTemplates]) ? data[STORAGE_KEYS.rxTemplates] : [];
   let rxMap = data[STORAGE_KEYS.rxMap] || {};
   const uiPrefs = { fillMode: 'skip', overwriteIcdPhu: false, ...(data[STORAGE_KEYS.uiPrefs] || {}) };
@@ -248,12 +261,14 @@ async function runComboOnTab(tabId, { comboId = null, slotIndex = null, steps = 
 
   const allowForm = !steps || steps.form !== false;
   const allowIcd = !steps || steps.icd !== false;
+  const allowSvc = !steps || steps.svc !== false;
   const allowRx = !steps || steps.rx !== false;
 
   const formObj = allowForm ? templates.find((t) => t.id === combo.formId) : null;
   const icdObj = allowIcd ? icdTemplates.find((x) => x.id === combo.icdId) : null;
+  const svcObj = allowSvc ? svcTemplates.find((s) => s.id === combo.svcId) : null;
   const rxObj = allowRx ? rxTemplates.find((x) => x.id === combo.rxId) : null;
-  const totalSteps = [formObj, icdObj, rxObj].filter(Boolean).length;
+  const totalSteps = [formObj, icdObj, svcObj, rxObj].filter(Boolean).length;
 
   if (!totalSteps) {
     const msg = `Kịch bản "${combo.name}" chưa gắn bước nào.`;
@@ -313,7 +328,27 @@ async function runComboOnTab(tabId, { comboId = null, slotIndex = null, steps = 
       }
       await sleep(220);
     }
-
+    if (svcObj && !runState.aborted) {
+      stepNo++;
+      await emitProgress(`Bước ${stepNo}/${totalSteps}: Đang chỉ định ${svcObj.services.length} dịch vụ...`);
+      const res = await execAllFrames(tabId, 'fillServices', {
+        map: svcMap,
+        services: svcObj.services
+      });
+      const svcFrame = res.find((r) => r.matchedFrame);
+      if (svcFrame?.healedSvcMap) {
+        svcMap = { ...svcMap, ...svcFrame.healedSvcMap };
+        await chrome.storage.local.set({ [STORAGE_KEYS.svcMap]: svcMap });
+      }
+      if (!svcFrame) {
+        summary.push('Không thấy khung Dịch vụ');
+        hasWarning = true;
+      } else {
+        summary.push(`DV ${svcFrame.success}/${svcFrame.total}`);
+        if (svcFrame.failed?.length || svcFrame.aborted) hasWarning = true;
+      }
+      await sleep(220);
+    }
     if (rxObj && !runState.aborted) {
       stepNo++;
       if (comboConfig.rxTabBtn) {
@@ -385,6 +420,7 @@ function createEmptyRecSession(url = '') {
     fields: [],
     icd: { benhChinh: '', benhPhu: '', labels: {} },
     drugs: [],
+	services: [],
     loiDan: '',
     defaultKho: ''
   };
@@ -492,6 +528,16 @@ if (msg?.type === 'HIS_REC_START') {
           if (!isDup) {
             s.drugs.push({ ...ev.drug, _ts: Date.now() });
             if (ev.drug.kho && !s.defaultKho) s.defaultKho = ev.drug.kho;
+          }
+		} else if (ev.kind === 'service' && ev.service?.dichVu) {
+          const last = s.services[s.services.length - 1];
+          const isDup =
+            last &&
+            last.dichVu === ev.service.dichVu &&
+            last.soLuong === ev.service.soLuong &&
+            Date.now() - (last._ts || 0) < 1200;
+          if (!isDup) {
+            s.services.push({ ...ev.service, _ts: Date.now() });
           }
         } else if (ev.kind === 'loiDan') {
           s.loiDan = ev.value || '';
