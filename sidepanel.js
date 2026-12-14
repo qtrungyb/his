@@ -3995,7 +3995,7 @@ function getCurrentAppVersion() {
 function compareSemver(remoteVer, localVer) {
   const parse = (v) =>
     String(v || '0')
-      .replace(/^v/i, '')
+      .replace(/^[^0-9]+/, '')
       .split('-')[0]
       .split('.')
       .map((n) => parseInt(n, 10) || 0);
