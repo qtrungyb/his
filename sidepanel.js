@@ -86,7 +86,7 @@ const GLOBAL_MAP_TS_KEY = 'his_af_global_map_ts_v1';
 const RXTAB_CLEARED_KEY = 'his_af_rxtab_cleared_v1';
 const OWNER_WS_KEY = 'his_af_owner_ws_v1';
 // Điền "ten_tai_khoan/ten_repo" GitHub Public của bạn để tự thông báo bản mới (VD: "bsnguyen/his-autofill")
-const GITHUB_REPO = 'qtrungyb.github.io/his';
+const GITHUB_REPO = 'qtrungyb/his';
 const SEEN_SHARED_KEY = 'his_af_seen_shared_v1';
 const UPDATE_CACHE_KEY = 'his_af_update_cache_v1';
 const UPDATE_DISMISSED_KEY = 'his_af_update_dismissed_v1';
