@@ -90,36 +90,48 @@
       border-bottom: 1px solid var(--border);
       flex-shrink: 0;
     }
-    .header-right { display: flex; align-items: center; gap: 3px; margin-left: auto; flex-shrink: 0; }
-    .brand-wrap { display: flex; align-items: center; gap: 7px; min-width: 0; }
-    .brand-mark {
-      width: 22px;
-      height: 22px;
-      border-radius: 6px;
-      background: var(--accent-soft);
-      color: var(--accent);
-      display: inline-flex;
+    .header-right {
+      display: flex;
       align-items: center;
-      justify-content: center;
-      flex-shrink: 0;
+      justify-content: flex-end;
+      gap: 4px;
+      margin-left: auto;
+      flex: 1;
+      min-width: 0;
     }
-    .brand { font-weight: 600; font-size: 13.5px; letter-spacing: -0.015em; }
+    .brand { font-weight: 600; font-size: 13.5px; letter-spacing: -0.015em; flex-shrink: 0; white-space: nowrap; }
     .sync-pill {
+      position: relative;
       display: inline-flex;
       align-items: center;
       gap: 5px;
-      font-size: 11px;
+      font-size: 11.5px;
       font-weight: 500;
-      color: var(--muted);
-      padding: 2px 8px;
+      color: var(--text-2);
+      padding: 3px 7px 3px 8px;
       border-radius: 999px;
       background: var(--surface-2);
+      border: 1px solid var(--border);
       cursor: pointer;
-      transition: background 0.15s, color 0.15s;
-      max-width: 110px;
+      max-width: 100%;
+      min-width: 0;
+      transition: background 0.15s, color 0.15s, border-color 0.15s;
     }
-    .sync-pill span:last-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .sync-pill:hover { background: var(--surface-hover); color: var(--text); }
+    .sync-pill-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+    .sync-pill-chev { color: var(--faint); flex-shrink: 0; }
+    .sync-pill:hover { background: var(--surface-hover); border-color: var(--border-strong); color: var(--text); }
+    .sync-pill.has-warn-dot::after {
+      content: '';
+      position: absolute;
+      top: -2px;
+      right: -2px;
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--warn);
+      box-shadow: 0 0 0 1.5px var(--bg);
+      pointer-events: none;
+    }
 
     /* ==================== TOP BANNERS ==================== */
     .top-banner {
@@ -165,7 +177,6 @@
     /* ==================== 2 TAB CHÍNH NGAY TRÊN HEADER ==================== */
     .main-tabs {
       flex: 1;
-      max-width: 184px;
       display: grid;
       grid-template-columns: 1fr 1fr;
       background: var(--surface-2);
@@ -174,7 +185,7 @@
       gap: 2px;
     }
     .main-tabs button {
-      padding: 4px 6px;
+      padding: 5px 8px;
       border-radius: 5px;
       border: none;
       font-size: 11.5px;
@@ -1344,31 +1355,256 @@
       line-height: 1.35;
       margin-top: 2px;
     }
+	/* Popover Tài khoản ngay trên Header */
+    .acc-pop { min-width: 224px; max-width: 264px; padding: 6px; }
+    .acc-pop-head {
+      padding: 5px 7px 7px;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .acc-pop-name {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text);
+      min-width: 0;
+    }
+    .acc-pop-name > span:first-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .acc-pop-meta { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .acc-pop-sync {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+      color: var(--muted);
+      margin-top: 4px;
+      padding: 4px 7px;
+      border-radius: 6px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+    }
+    .acc-pop-sync span:last-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+    /* Giải phóng không gian ô tìm kiếm khi khung Side Panel hẹp */
+    @media (max-width: 400px) {
+      .search-kbd { display: none; }
+      .search-wrap input { padding-right: 28px; }
+    }
+
+    /* Hiện mờ sẵn nút Xem nhanh (con mắt) */
+    .act-preview { opacity: 0.35; transition: opacity 0.12s, background 0.12s, color 0.12s; }
+    .flat-row:hover .act-preview { opacity: 0.85; }
+    .act-preview:hover { opacity: 1 !important; color: var(--accent); }
+
+    /* Phân tách nhóm Ghim / Alt+1..5 với nhóm Khác */
+    .list-divider {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      padding: 6px 8px 4px;
+      font-size: 10px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--faint);
+      user-select: none;
+    }
+    .list-divider::after {
+      content: '';
+      flex: 1;
+      height: 1px;
+      background: var(--border);
+    }
+
+    /* Icon loại kịch bản thay cho ô dấu chấm [·] */
+    .slot-num.is-kind {
+      background: var(--surface-2);
+      border-color: var(--border);
+      box-shadow: none;
+      color: var(--muted);
+    }
+    .slot-num.kind-form { color: #2563eb; background: rgba(37, 99, 235, 0.09); border-color: rgba(37, 99, 235, 0.16); }
+    .slot-num.kind-svc { color: #0d9488; background: rgba(13, 148, 136, 0.1); border-color: rgba(13, 148, 136, 0.18); }
+    .slot-num.kind-rx { color: #d97706; background: rgba(217, 119, 6, 0.1); border-color: rgba(217, 119, 6, 0.18); }
+    .slot-num.kind-icd { color: #7c3aed; background: rgba(124, 58, 237, 0.1); border-color: rgba(124, 58, 237, 0.18); }
+    .slot-num.kind-combo { color: var(--accent); background: var(--accent-soft); border-color: var(--accent-ring); }
+
+    /* Phân cấp màu nhẹ cho các thành phần trong dòng phụ */
+    .m-tag { font-weight: 500; }
+    .m-form { color: #2563eb; }
+    .m-svc { color: #0d9488; }
+    .m-rx { color: #d97706; }
+
+    :root[data-theme="dark"] .slot-num.kind-form,
+    :root[data-theme="dark"] .m-form { color: #60a5fa; }
+    :root[data-theme="dark"] .slot-num.kind-svc,
+    :root[data-theme="dark"] .m-svc { color: #2dd4bf; }
+    :root[data-theme="dark"] .slot-num.kind-rx,
+    :root[data-theme="dark"] .m-rx { color: #fbbf24; }
+    :root[data-theme="dark"] .slot-num.kind-icd { color: #a78bfa; }
+
+    /* Thanh tài khoản cố định ở đáy (căn phải: tên đầy đủ + vai trò) */
+    .user-footer {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 7px;
+      padding: 6px 11px;
+      border-top: 1px solid var(--border);
+      background: var(--surface);
+      cursor: pointer;
+      flex-shrink: 0;
+      user-select: none;
+      transition: background 0.14s;
+    }
+    .user-footer:hover { background: var(--surface-hover); }
+    .user-footer-main {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 6px;
+      min-width: 0;
+    }
+    .user-footer-main .role-badge { flex-shrink: 0; white-space: nowrap; }
+    .user-footer-name {
+      font-size: 12px;
+      font-weight: 550;
+      color: var(--text);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      min-width: 0;
+    }
+    .user-footer-right {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+      color: var(--muted);
+    }
+    .user-footer.has-warn-dot .user-footer-warn { display: inline-block; }
+    .user-footer-warn { display: none; }
+    body.is-compact .user-footer { padding: 5px 10px; }
+
+    /* Số lượng trên tab con & chip lọc dạng viên pill nhỏ, tách biệt khỏi tiêu đề */
+    .sub-tabs button {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+    }
+    .sub-cnt {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 15px;
+      height: 15px;
+      padding: 0 4px;
+      border-radius: 999px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 9.5px;
+      font-weight: 600;
+      line-height: 1;
+      color: var(--muted);
+      background: var(--surface-hover);
+      border: 1px solid var(--border);
+    }
+    .sub-tabs button.active .sub-cnt {
+      color: var(--accent);
+      background: var(--accent-soft);
+      border-color: transparent;
+    }
+    .sub-cnt:empty { display: none; }
+
+    .icd-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .icd-chip .c-num {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 15px;
+      height: 15px;
+      padding: 0 4.5px;
+      margin-left: 0;
+      border-radius: 999px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 9.5px;
+      font-weight: 600;
+      line-height: 1;
+      opacity: 1;
+      color: var(--muted);
+      background: var(--bg);
+      border: 1px solid var(--border);
+    }
+    .icd-chip.active .c-num {
+      background: var(--accent);
+      color: #fff;
+      border-color: transparent;
+    }
+    .manage-filter-bar {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      padding-top: 1px;
+    }
+
+    /* Nhãn trạng thái liên kết kịch bản & nút chạy lẻ ▶ */
+    .usage-tag {
+      font-size: 10.5px;
+      font-weight: 500;
+      padding: 0 5px;
+      border-radius: 4px;
+    }
+    .usage-tag.used {
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+    .usage-tag.unused {
+      background: var(--surface-2);
+      color: var(--faint);
+    }
+    .act-run {
+      opacity: 0.55;
+      color: var(--muted);
+      transition: opacity 0.12s, background 0.12s, color 0.12s;
+    }
+    .flat-row:hover .act-run { opacity: 0.95; }
+    .act-run:hover { opacity: 1 !important; color: var(--accent); background: var(--accent-soft); }
+
+    /* Ô tìm nhanh mục ngay trong trình sửa Biểu mẫu */
+    .field-search-bar {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      position: sticky;
+      top: 0;
+      z-index: 15;
+      background: var(--bg);
+      padding: 4px 0 6px;
+      border-bottom: 1px solid var(--border);
+    }
+    .field-search-bar input {
+      height: 28px;
+      font-size: 12px;
+      padding: 4px 8px;
+    }
   </style>
 </head>
 <body>
   <!-- HEADER GỘP 2 TAB -->
   <header>
-    <span class="brand-mark" title="HIS Auto-Fill">
-      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg>
-    </span>
     <nav class="main-tabs" id="mainTabs">
       <button type="button" data-tab="quick" class="active">Chạy nhanh</button>
       <button type="button" data-tab="manage">Quản lý</button>
     </nav>
     <span id="headerBrandTitle" class="brand hidden">HIS Auto-Fill</span>
-    <div class="header-right">
-      <span id="headerSyncPill" class="sync-pill" title="Trạng thái đồng bộ Firebase" style="max-width:74px;">
-        <span id="headerSyncDot" class="dot"></span>
-        <span id="headerSyncText">Cloud</span>
-      </span>
-      <button id="btnOpenSettings" class="icon-btn" title="Cài đặt, Kết nối ô HIS & Đồng bộ">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-          <circle cx="12" cy="12" r="3"/>
-          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/>
-        </svg>
-      </button>
-    </div>
   </header>
 
   <!-- TOP BANNERS -->
@@ -1565,10 +1801,10 @@
   <div id="tabManage" class="tab-pane hidden">
     <section id="manageHeader" class="toolbar">
       <div class="sub-tabs" id="subTabs">
-        <button type="button" data-sub="form" class="active">Biểu mẫu</button>
-        <button type="button" data-sub="icd">Mã bệnh</button>
-        <button type="button" data-sub="svc">Dịch vụ</button>
-        <button type="button" data-sub="rx">Đơn thuốc</button>
+        <button type="button" data-sub="form" class="active">Biểu mẫu<span class="sub-cnt" id="cntSubForm"></span></button>
+        <button type="button" data-sub="icd">Mã bệnh<span class="sub-cnt" id="cntSubIcd"></span></button>
+        <button type="button" data-sub="svc">Dịch vụ<span class="sub-cnt" id="cntSubSvc"></span></button>
+        <button type="button" data-sub="rx">Đơn thuốc<span class="sub-cnt" id="cntSubRx"></span></button>
       </div>
 
       <div id="formBar" class="row-gap">
@@ -1603,6 +1839,12 @@
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
         </button>
       </div>
+
+      <div id="manageFilterRow" class="manage-filter-bar hidden">
+        <button type="button" id="btnFilterUnused" class="icd-chip" title="Chỉ hiện các mẫu chưa gắn vào kịch bản nào">
+          <span>Chưa gắn kịch bản</span><span class="c-num" id="cntUnusedSub">0</span>
+        </button>
+      </div>
     </section>
 
     <div class="scroll-area">
@@ -1634,14 +1876,20 @@
             </div>
           </details>
 
+          <div class="field-search-bar">
+            <input type="text" id="fieldFilterInput" placeholder="Lọc nhanh tên mục hoặc nội dung..." />
+            <span id="fieldFilterCount" class="state-text">0 mục</span>
+          </div>
+
           <div id="fieldsContainer" class="stack"></div>
 
           <div class="editor-footer">
-            <div class="row-gap">
-              <button type="button" id="btnMultiPick" class="btn-soft btn-sm" title="Click liên tiếp nhiều ô trên HIS">Chấm nhiều ô</button>
-              <button type="button" id="btnAddField" class="btn-ghost btn-sm">Thêm tay</button>
+            <div class="row-gap" style="gap:4px;">
+              <button type="button" id="btnAppendCaptureForm" class="btn-ghost btn-sm" title="Quét thêm các ô đang có chữ trên HIS vào mẫu này">Quét thêm</button>
+              <button type="button" id="btnMultiPick" class="btn-soft btn-sm" title="Click liên tiếp nhiều ô trên HIS">Chấm ô</button>
+              <button type="button" id="btnAddField" class="btn-ghost btn-sm" title="Thêm 1 dòng trống">+ Dòng</button>
             </div>
-            <div class="row-gap">
+            <div class="row-gap" style="gap:4px;">
               <button type="button" id="btnCancel2" class="btn-ghost btn-sm">Hủy</button>
               <button type="button" id="btnSave" class="btn-primary btn-sm">Lưu</button>
             </div>
@@ -1722,7 +1970,7 @@
           </button>
 
           <div class="editor-footer">
-            <span></span>
+            <button type="button" id="btnAppendCaptureSvc" class="btn-soft btn-sm" title="Quét thêm dịch vụ đang có trên bảng HIS vào bộ này">Quét thêm HIS</button>
             <div class="row-gap">
               <button type="button" id="btnSvcCancel2" class="btn-ghost btn-sm">Hủy</button>
               <button type="button" id="btnSvcSave" class="btn-primary btn-sm">Lưu bộ DV</button>
@@ -1776,7 +2024,7 @@
           </details>
 
           <div class="editor-footer">
-            <span></span>
+            <button type="button" id="btnAppendCaptureRx" class="btn-soft btn-sm" title="Quét thêm thuốc đang kê trên bảng Toa cấp HIS vào đơn này">Quét thêm HIS</button>
             <div class="row-gap">
               <button type="button" id="btnRxCancel2" class="btn-ghost btn-sm">Hủy</button>
               <button type="button" id="btnRxSave" class="btn-primary btn-sm">Lưu đơn</button>
@@ -2068,6 +2316,46 @@
   </div>
 
   <div id="rowMenu" class="popover hidden"></div>
+  <div id="accountPopover" class="popover acc-pop hidden">
+    <div class="acc-pop-head">
+      <div class="acc-pop-name">
+        <span id="popAccName">—</span>
+        <span id="popAccRole" class="role-badge">Người dùng</span>
+      </div>
+      <div id="popAccMeta" class="acc-pop-meta">@user</div>
+      <div class="acc-pop-sync">
+        <span id="popSyncDot" class="dot"></span>
+        <span id="popSyncStatus">Sẵn sàng</span>
+      </div>
+    </div>
+    <div class="popover-sep"></div>
+    <button type="button" id="popBtnGeneral">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
+      <span>Cài đặt chung</span>
+    </button>
+    <button type="button" id="popBtnHis">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+      <span>Kết nối ô HIS</span>
+      <span id="popHisWarn" class="dot warn hidden" style="margin-left:auto;"></span>
+    </button>
+    <button type="button" id="popBtnData">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>
+      <span>Đồng bộ & Sao lưu</span>
+    </button>
+    <button type="button" id="popBtnUsers" class="admin-only">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+      <span>Quản lý tài khoản</span>
+    </button>
+    <div class="popover-sep"></div>
+    <button type="button" id="popBtnChangePwd">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+      <span>Đổi mật khẩu</span>
+    </button>
+    <button type="button" id="popBtnLogout" class="danger">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+      <span>Đăng xuất</span>
+    </button>
+  </div>
   <div id="confirmModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
     <div class="modal-card">
       <div id="confirmTitle" class="modal-title">Xác nhận</div>
@@ -2203,6 +2491,19 @@
       <div id="pvSteps" class="pv-steps"></div>
     </div>
   </div>
+  <!-- THANH TÀI KHOẢN CỐ ĐỊNH Ở ĐÁY -->
+  <div id="userFooterBar" class="user-footer" role="button" tabindex="0" title="Bấm để Đổi mật khẩu, Cài đặt hoặc Đăng xuất">
+    <div class="user-footer-main">
+      <span id="botSyncDot" class="dot"></span>
+      <span id="botAccName" class="user-footer-name">Chưa đăng nhập</span>
+      <span id="botAccRole" class="role-badge">Người dùng</span>
+    </div>
+    <div class="user-footer-right">
+      <span class="dot warn user-footer-warn" title="Chưa nối đủ ô HIS"></span>
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m18 15-6-6-6 6"/></svg>
+    </div>
+  </div>
+
   <!-- FOOTER TRẠNG THÁI -->
   <footer id="statusBar">
     <span id="statusDot" class="dot ok"></span>

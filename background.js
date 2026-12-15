@@ -493,7 +493,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     const tabId = sender.tab?.id;
     if (tabId && chrome.sidePanel?.open) {
       chrome.sidePanel.open({ tabId }).catch(() => {
-        showPageToast(tabId, 'Bấm biểu tượng HIS Auto-Fill trên thanh Chrome để mở bảng điều khiển.', '#2563eb');
+        showPageToast(tabId, 'Bấm biểu tượng HIS Auto-Fill trên thanh trình duyệt để mở bảng điều khiển.', '#2563eb');
       });
     }
     sendResponse({ ok: true });
