@@ -80,6 +80,7 @@ const ICONS = {
   more: '<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg>',
   chevDown: '<svg class="chev" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>',
   eye: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>',
+  eyeOff: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><line x1="2" y1="2" x2="22" y2="22"/></svg>',
   pin: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16h14v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a1 1 0 0 0 0-2H8a1 1 0 0 0 0 2h1v4.76Z"/></svg>',
   pinSmall: '<svg class="pin-mark" width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><path d="M12 17v5M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16h14v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a1 1 0 0 0 0-2H8a1 1 0 0 0 0 2h1v4.76Z"/></svg>',
   edit: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>',
@@ -104,6 +105,7 @@ const DEFAULT_HIS_MAP = {
 const GLOBAL_MAP_TS_KEY = 'his_af_global_map_ts_v1';
 const RXTAB_CLEARED_KEY = 'his_af_rxtab_cleared_v1';
 const OWNER_WS_KEY = 'his_af_owner_ws_v1';
+const LAST_LOGIN_KEY = 'his_af_last_login_v1';
 // Điền "ten_tai_khoan/ten_repo" GitHub Public của bạn để tự thông báo bản mới (VD: "bsnguyen/his-autofill")
 const GITHUB_REPO = 'qtrungyb/his';
 const SEEN_SHARED_KEY = 'his_af_seen_shared_v1';
@@ -248,7 +250,46 @@ function escapeHtml(s) {
 function escapeAttr(s) {
   return escapeHtml(s).replace(/"/g, '&quot;');
 }
+function normViSearch(str) {
+  return String(str || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
 
+function matchesViQuery(haystack, rawKeyword) {
+  const q = normViSearch(rawKeyword);
+  if (!q) return true;
+  const target = normViSearch(haystack);
+  return q.split(' ').every((tok) => target.includes(tok));
+}
+
+function parseNumSafe(val) {
+  const n = Number(String(val || '').trim().replace(',', '.'));
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+function scaleDrugForDays(drug, newDays) {
+  const days = parseNumSafe(newDays);
+  if (!days) return { ...drug };
+  const next = { ...drug, soNgay: String(days) };
+  const ll = parseNumSafe(drug.lieuLan);
+  const sl = parseNumSafe(drug.soLan);
+  const oldQty = parseNumSafe(drug.soLuong);
+  const oldDays = parseNumSafe(drug.soNgay);
+
+  if (ll > 0 && sl > 0) {
+    const calc = ll * sl * days;
+    next.soLuong = String(Number.isInteger(calc) ? calc : Math.ceil(calc));
+  } else if (oldQty > 0 && oldDays > 0) {
+    const calc = (oldQty / oldDays) * days;
+    next.soLuong = String(Math.abs(calc - Math.round(calc)) < 0.001 ? Math.round(calc) : Math.ceil(calc));
+  }
+  return next;
+}
 const USAGE_STORAGE_KEY = 'his_af_combo_usage_v1';
 
 function getComboUsageMap() {
@@ -386,7 +427,90 @@ function initClearableSearchInputs() {
     syncUI();
   });
 }
+function initPasswordInputs() {
+  const pwdIds = ['authPassword', 'umPassword', 'cpOld', 'cpNew'];
 
+  pwdIds.forEach((id) => {
+    const input = $(id);
+    if (!input || input.parentElement?.classList.contains('pwd-wrap')) return;
+
+    const wrap = document.createElement('div');
+    wrap.className = 'pwd-wrap';
+    input.parentNode.insertBefore(wrap, input);
+    wrap.appendChild(input);
+
+    const eyeBtn = document.createElement('button');
+    eyeBtn.type = 'button';
+    eyeBtn.className = 'pwd-eye';
+    eyeBtn.tabIndex = -1;
+    eyeBtn.title = 'Hiện mật khẩu';
+    eyeBtn.innerHTML = ICONS.eye;
+    wrap.appendChild(eyeBtn);
+
+    const warnEl = document.createElement('div');
+    warnEl.className = 'pwd-warn hidden';
+    wrap.insertAdjacentElement('afterend', warnEl);
+
+    eyeBtn.addEventListener('click', () => {
+      const showing = input.type === 'text';
+      input.type = showing ? 'password' : 'text';
+      eyeBtn.innerHTML = showing ? ICONS.eye : ICONS.eyeOff;
+      eyeBtn.title = showing ? 'Hiện mật khẩu' : 'Ẩn mật khẩu';
+      input.focus();
+    });
+
+    const updateWarn = (e) => {
+      const capsOn = Boolean(e?.getModifierState && e.getModifierState('CapsLock'));
+      const hasNonAscii = /[^\x20-\x7E]/.test(input.value || '');
+      if (capsOn && hasNonAscii) {
+        warnEl.textContent = 'Đang bật CapsLock và gõ có dấu tiếng Việt (tắt Unikey/bộ gõ).';
+        warnEl.classList.remove('hidden');
+      } else if (hasNonAscii) {
+        warnEl.textContent = 'Phát hiện ký tự tiếng Việt có dấu — hãy tắt Unikey/bộ gõ.';
+        warnEl.classList.remove('hidden');
+      } else if (capsOn) {
+        warnEl.textContent = 'Đang bật phím CapsLock.';
+        warnEl.classList.remove('hidden');
+      } else {
+        warnEl.classList.add('hidden');
+      }
+    };
+
+    input.addEventListener('keydown', updateWarn);
+    input.addEventListener('keyup', updateWarn);
+    input.addEventListener('input', updateWarn);
+    input.addEventListener('blur', () => {
+      if (!/[^\x20-\x7E]/.test(input.value || '')) warnEl.classList.add('hidden');
+    });
+  });
+
+  // Cảnh báo nếu gõ tiếng Việt có dấu vào ô Tên đăng nhập
+  const userInp = $('authUsername');
+  if (userInp && !userInp.dataset.viWarnBound) {
+    userInp.dataset.viWarnBound = '1';
+    const userWarn = document.createElement('div');
+    userWarn.className = 'pwd-warn hidden';
+    userInp.insertAdjacentElement('afterend', userWarn);
+    userInp.addEventListener('input', () => {
+      const hasNonAscii = /[^\x20-\x7E]/.test(userInp.value || '');
+      userWarn.textContent = 'Tên đăng nhập không chứa dấu tiếng Việt — hãy tắt Unikey/bộ gõ.';
+      userWarn.classList.toggle('hidden', !hasNonAscii);
+    });
+  }
+}
+
+function resetPasswordInputs() {
+  document.querySelectorAll('.pwd-wrap').forEach((wrap) => {
+    const inp = wrap.querySelector('input');
+    const btn = wrap.querySelector('.pwd-eye');
+    if (inp) inp.type = 'password';
+    if (btn) {
+      btn.innerHTML = ICONS.eye;
+      btn.title = 'Hiện mật khẩu';
+    }
+  });
+  document.querySelectorAll('.pwd-warn').forEach((w) => w.classList.add('hidden'));
+}
 function clearSearchInput(id) {
   const inp = $(id);
   if (!inp) return;
@@ -1133,13 +1257,13 @@ async function executeInAllFrames(action, payload = {}) {
   try {
     checkRes = await chrome.scripting.executeScript({
       target,
-      func: () => window.__HIS_AUTOFILL__?.version === 11
+      func: () => window.__HIS_AUTOFILL__?.version === 12
     });
   } catch {
     target = { tabId: tab.id, allFrames: false };
     checkRes = await chrome.scripting.executeScript({
       target,
-      func: () => window.__HIS_AUTOFILL__?.version === 11
+      func: () => window.__HIS_AUTOFILL__?.version === 12
     });
   }
 
@@ -2310,37 +2434,45 @@ function openComboPreview(combo) {
   $('pvTitle').textContent = combo.name;
   const subBits = [];
   if (combo.sharedBy) subBits.push(`Admin cấp bởi ${combo.sharedBy}`);
-  const stepNames = [formObj && 'Biểu mẫu', icdObj && 'Mã bệnh', svcObj && 'Dịch vụ', rxObj && 'Đơn thuốc'].filter(Boolean);
-  subBits.push(stepNames.length ? `Gồm: ${stepNames.join(' · ')}` : 'Chưa gắn bước nào');
+  subBits.push('Tích bỏ mục không dùng · chỉnh nhanh không sửa mẫu gốc');
   $('pvSub').textContent = subBits.join(' — ');
 
   const body = $('pvBody');
   body.innerHTML = '';
 
+  // 1. Biểu mẫu (tích bỏ từng ô)
   if (formObj) {
     const sec = document.createElement('div');
     sec.className = 'pv-sec';
-    const previewFields = (formObj.fields || []).slice(0, 4);
-    const moreCount = Math.max(0, (formObj.fields || []).length - previewFields.length);
+    const fields = formObj.fields || [];
     sec.innerHTML = `
       <div class="pv-sec-head">
         <span>1. Biểu mẫu · ${escapeHtml(formObj.name)}</span>
-        <span>${formObj.fields.length} mục</span>
+        <span id="pvFormCount">${fields.length}/${fields.length}</span>
       </div>
       <div class="pv-list">
-        ${previewFields
+        ${fields
           .map(
-            (f) => `<div class="pv-line">
-              <span class="pv-line-main"><strong>${escapeHtml(f.label || f.selector)}</strong>: ${escapeHtml(String(f.value || '').replace(/\s+/g, ' '))}</span>
-            </div>`
+            (f, idx) => `<label class="pv-check-line">
+              <input type="checkbox" class="pv-form-chk" data-idx="${idx}" checked />
+              <span class="pv-line-main" title="${escapeAttr(`${f.label || f.selector}: ${f.value}`)}"><strong>${escapeHtml(f.label || f.selector)}</strong>: ${escapeHtml(String(f.value || '').replace(/\s+/g, ' '))}</span>
+            </label>`
           )
           .join('')}
-        ${moreCount > 0 ? `<div class="pv-line-sub">+ ${moreCount} mục khác...</div>` : ''}
       </div>
     `;
+    sec.querySelectorAll('.pv-form-chk').forEach((cb) => {
+      cb.addEventListener('change', () => {
+        cb.closest('.pv-check-line').classList.toggle('is-unchecked', !cb.checked);
+        const cnt = sec.querySelectorAll('.pv-form-chk:checked').length;
+        const lbl = sec.querySelector('#pvFormCount');
+        if (lbl) lbl.textContent = `${cnt}/${fields.length}`;
+      });
+    });
     body.appendChild(sec);
   }
 
+  // 2. Mã bệnh ICD-10
   if (icdObj) {
     const sec = document.createElement('div');
     sec.className = 'pv-sec';
@@ -2356,60 +2488,145 @@ function openComboPreview(combo) {
     body.appendChild(sec);
   }
 
+  // 3. Chỉ định dịch vụ (tích bỏ từng DV + đổi nhanh Đối tượng)
   if (svcObj) {
     const sec = document.createElement('div');
     sec.className = 'pv-sec';
     const svcs = svcObj.services || [];
     sec.innerHTML = `
       <div class="pv-sec-head">
-        <span>3. Chỉ định dịch vụ · ${escapeHtml(svcObj.name)}</span>
-        <span>${svcs.length} DV</span>
+        <span>3. Dịch vụ (<span id="pvSvcCount">${svcs.length}/${svcs.length}</span>)</span>
+        <div class="pv-sec-tools">
+          <select id="pvSvcDtOverride" class="pv-mini-ctrl" title="Đổi nhanh đối tượng cho tất cả dịch vụ lần chạy này">
+            <option value="">Theo mẫu</option>
+            <option value="Bảo hiểm">Bảo hiểm</option>
+            <option value="Thu phí">Thu phí</option>
+            <option value="Yêu cầu">Yêu cầu</option>
+          </select>
+        </div>
       </div>
       <div class="pv-list">
         ${svcs
           .map((s, idx) => {
             const label = s.tenDichVu && s.tenDichVu !== s.dichVu ? s.tenDichVu : s.dichVu;
             const meta = [s.doiTuong, s.soLuong && s.soLuong !== '1' ? `SL ${s.soLuong}` : ''].filter(Boolean).join(' · ');
-            return `<div class="pv-line">
+            return `<label class="pv-check-line">
+              <input type="checkbox" class="pv-svc-chk" data-idx="${idx}" checked />
               <span class="pv-line-main" title="${escapeAttr(`${s.dichVu} — ${label}`)}">${idx + 1}. <strong>${escapeHtml(label)}</strong></span>
-              ${meta ? `<span class="pv-line-sub">${escapeHtml(meta)}</span>` : ''}
-            </div>`;
+              <span class="pv-line-sub pv-svc-meta" data-idx="${idx}">${escapeHtml(meta)}</span>
+            </label>`;
           })
           .join('')}
       </div>
     `;
+
+    const dtSelect = sec.querySelector('#pvSvcDtOverride');
+    dtSelect.addEventListener('change', () => {
+      const overrideDt = dtSelect.value;
+      sec.querySelectorAll('.pv-svc-meta').forEach((el) => {
+        const s = svcs[Number(el.dataset.idx)];
+        const dt = overrideDt || s.doiTuong || '';
+        el.textContent = [dt, s.soLuong && s.soLuong !== '1' ? `SL ${s.soLuong}` : ''].filter(Boolean).join(' · ');
+      });
+    });
+
+    sec.querySelectorAll('.pv-svc-chk').forEach((cb) => {
+      cb.addEventListener('change', () => {
+        cb.closest('.pv-check-line').classList.toggle('is-unchecked', !cb.checked);
+        const cnt = sec.querySelectorAll('.pv-svc-chk:checked').length;
+        const lbl = sec.querySelector('#pvSvcCount');
+        if (lbl) lbl.textContent = `${cnt}/${svcs.length}`;
+      });
+    });
     body.appendChild(sec);
   }
 
+  // 4. Đơn thuốc (tích bỏ từng thuốc + đổi nhanh Số ngày tự tính lại SL)
   if (rxObj) {
     const sec = document.createElement('div');
     sec.className = 'pv-sec';
     const drugs = rxObj.drugs || [];
+    const baseDaySample = drugs.find((d) => parseNumSafe(d.soNgay) > 0)?.soNgay || '';
+
     sec.innerHTML = `
       <div class="pv-sec-head">
-        <span>4. Đơn thuốc · ${escapeHtml(rxObj.name)}</span>
-        <span>${drugs.length} thuốc</span>
+        <span>4. Đơn thuốc (<span id="pvRxCount">${drugs.length}/${drugs.length}</span>)</span>
+        <div class="pv-sec-tools">
+          <span style="font-weight:500;">Ngày</span>
+          <input type="number" id="pvRxDaysOverride" class="pv-mini-num" min="1" max="90" placeholder="${escapeAttr(baseDaySample || '—')}" title="Nhập số ngày mới để tự tính lại SL thuốc cho lần kê này" />
+        </div>
       </div>
       <div class="pv-list">
         ${drugs
           .map((d, idx) => {
             const qty = [d.soLuong ? `SL ${d.soLuong}` : '', d.soNgay ? `${d.soNgay}ng` : ''].filter(Boolean).join(' · ');
             const dose = [d.lieuDung, d.cachDung].filter(Boolean).join(' · ');
-            return `<div class="pv-line">
+            return `<label class="pv-check-line">
+              <input type="checkbox" class="pv-drug-chk" data-idx="${idx}" checked />
               <span class="pv-line-main" title="${escapeAttr(`${d.thuoc}${dose ? ` (${dose})` : ''}`)}">${idx + 1}. <strong>${escapeHtml(d.thuoc)}</strong>${dose ? ` — ${escapeHtml(dose)}` : ''}</span>
-              ${qty ? `<span class="pv-line-sub">${escapeHtml(qty)}</span>` : ''}
-            </div>`;
+              <span class="pv-line-sub pv-drug-meta" data-idx="${idx}">${escapeHtml(qty)}</span>
+            </label>`;
           })
           .join('')}
-        ${rxObj.loiDan ? `<div class="pv-line-sub" style="padding-top:2px;">Lời dặn: ${escapeHtml(rxObj.loiDan)}</div>` : ''}
+        ${rxObj.loiDan ? `<div class="pv-line-sub" style="padding:2px 3px 0;">Lời dặn: ${escapeHtml(rxObj.loiDan)}</div>` : ''}
       </div>
     `;
+
+    const daysInput = sec.querySelector('#pvRxDaysOverride');
+    daysInput.addEventListener('input', () => {
+      const newDays = parseNumSafe(daysInput.value);
+      sec.querySelectorAll('.pv-drug-meta').forEach((el) => {
+        const orig = drugs[Number(el.dataset.idx)];
+        const scaled = newDays ? scaleDrugForDays(orig, newDays) : orig;
+        el.textContent = [scaled.soLuong ? `SL ${scaled.soLuong}` : '', scaled.soNgay ? `${scaled.soNgay}ng` : '']
+          .filter(Boolean)
+          .join(' · ');
+      });
+    });
+
+    sec.querySelectorAll('.pv-drug-chk').forEach((cb) => {
+      cb.addEventListener('change', () => {
+        cb.closest('.pv-check-line').classList.toggle('is-unchecked', !cb.checked);
+        const cnt = sec.querySelectorAll('.pv-drug-chk:checked').length;
+        const lbl = sec.querySelector('#pvRxCount');
+        if (lbl) lbl.textContent = `${cnt}/${drugs.length}`;
+      });
+    });
     body.appendChild(sec);
   }
 
   if (!formObj && !icdObj && !svcObj && !rxObj) {
     body.innerHTML = '<div class="empty-state" style="padding:14px;">Kịch bản này chưa gắn bước nào.</div>';
   }
+
+  const collectOverrides = () => {
+    const out = {};
+    if (formObj) {
+      const checkedIdx = new Set(
+        Array.from(body.querySelectorAll('.pv-form-chk:checked')).map((el) => Number(el.dataset.idx))
+      );
+      out.fields = (formObj.fields || []).filter((_f, idx) => checkedIdx.has(idx));
+    }
+    if (svcObj) {
+      const checkedIdx = new Set(
+        Array.from(body.querySelectorAll('.pv-svc-chk:checked')).map((el) => Number(el.dataset.idx))
+      );
+      const dtOverride = body.querySelector('#pvSvcDtOverride')?.value || '';
+      out.services = (svcObj.services || [])
+        .filter((_s, idx) => checkedIdx.has(idx))
+        .map((s) => (dtOverride ? { ...s, doiTuong: dtOverride } : { ...s }));
+    }
+    if (rxObj) {
+      const checkedIdx = new Set(
+        Array.from(body.querySelectorAll('.pv-drug-chk:checked')).map((el) => Number(el.dataset.idx))
+      );
+      const newDays = parseNumSafe(body.querySelector('#pvRxDaysOverride')?.value);
+      out.drugs = (rxObj.drugs || [])
+        .filter((_d, idx) => checkedIdx.has(idx))
+        .map((d) => (newDays ? scaleDrugForDays(d, newDays) : { ...d }));
+    }
+    return out;
+  };
 
   const stepsBox = $('pvSteps');
   stepsBox.innerHTML = '';
@@ -2420,8 +2637,16 @@ function openComboPreview(combo) {
     b.className = `${cls} btn-sm`;
     b.textContent = label;
     b.addEventListener('click', () => {
+      const overrides = collectOverrides();
+      const willRunForm = (!steps || steps.form !== false) && Boolean(overrides.fields?.length);
+      const willRunIcd = (!steps || steps.icd !== false) && Boolean(icdObj);
+      const willRunSvc = (!steps || steps.svc !== false) && Boolean(overrides.services?.length);
+      const willRunRx = (!steps || steps.rx !== false) && Boolean(overrides.drugs?.length);
+      if (!willRunForm && !willRunIcd && !willRunSvc && !willRunRx) {
+        return setStatus('Bạn đã bỏ tích toàn bộ mục của bước này.', 'warn');
+      }
       $('comboPreviewModal').classList.add('hidden');
-      runCombo(combo, steps);
+      runCombo(combo, steps, overrides);
     });
     stepsBox.appendChild(b);
   };
@@ -2442,7 +2667,7 @@ function openComboPreview(combo) {
 }
 
 function renderComboList() {
-  const keyword = $('comboSearchInput').value.trim().toLowerCase();
+  const keyword = $('comboSearchInput').value.trim();
   const container = $('comboList');
   container.className = 'flat-list';
   container.innerHTML = '';
@@ -2465,9 +2690,10 @@ function renderComboList() {
     const svcText = (s?.services || []).map((x) => `${x.dichVu} ${x.tenDichVu || ''}`).join(' ');
     const r = rxTemplates.find((x) => x.id === c.rxId);
     const drugText = (r?.drugs || []).map((d) => d.thuoc).join(' ');
-    return `${c.name} ${f} ${i?.name || ''} ${i?.benhChinh || ''} ${s?.name || ''} ${svcText} ${r?.name || ''} ${drugText}`
-      .toLowerCase()
-      .includes(keyword);
+    return matchesViQuery(
+	  `${c.name} ${f} ${i?.name || ''} ${i?.benhChinh || ''} ${s?.name || ''} ${svcText} ${r?.name || ''} ${drugText}`,
+	  keyword
+	);
   });
 
   if (!filtered.length) {
@@ -2710,7 +2936,7 @@ async function handleComboSave() {
   setStatus(`Đã lưu kịch bản "${name}".`, 'ok');
 }
 
-async function runCombo(combo, steps = null) {
+async function runCombo(combo, steps = null, overrides = null) {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   if (!tab?.id || /^(chrome|edge|about):/.test(tab.url || '')) {
     return setStatus('Hãy mở tab hệ thống HIS trước khi chạy kịch bản.', 'err');
@@ -2720,7 +2946,7 @@ async function runCombo(combo, steps = null) {
   recordComboUsage(combo.id);
   markComboSeen(combo.id);
   renderComboList();
-  chrome.runtime.sendMessage({ type: 'HIS_RUN_COMBO', tabId: tab.id, comboId: combo.id, steps });
+  chrome.runtime.sendMessage({ type: 'HIS_RUN_COMBO', tabId: tab.id, comboId: combo.id, steps, overrides });
 }
 
 // =========================================================================
@@ -2787,13 +3013,17 @@ async function runUndo() {
 }
 
 function renderList() {
-  const keyword = $('searchInput').value.trim().toLowerCase();
+  const keyword = $('searchInput').value.trim();
   const container = $('templateList');
   container.innerHTML = '';
 
   const filtered = templates
     .map((tpl) => ({ tpl, matched: isContextMatch(tpl) }))
-    .filter(({ tpl }) => !keyword || tpl.name.toLowerCase().includes(keyword) || (tpl.urlMatch || '').toLowerCase().includes(keyword))
+    .filter(({ tpl }) => {
+	  if (!keyword) return true;
+	  const labels = (tpl.fields || []).map((f) => f.label || '').join(' ');
+	  return matchesViQuery(`${tpl.name} ${tpl.urlMatch || ''} ${labels}`, keyword);
+	})
     .sort((a, b) => Number(b.matched) - Number(a.matched));
 
   if (!filtered.length) {
@@ -3028,13 +3258,13 @@ async function runCaptureIcd() {
 }
 
 function renderIcdList() {
-  const keyword = $('icdSearchInput').value.trim().toLowerCase();
+  const keyword = $('icdSearchInput').value.trim();
   const container = $('icdList');
   container.innerHTML = '';
 
   const filtered = icdTemplates.filter((item) => {
     if (!keyword) return true;
-    return `${item.name} ${item.benhChinh || ''} ${item.benhPhu || ''}`.toLowerCase().includes(keyword);
+    return matchesViQuery(`${item.name} ${item.benhChinh || ''} ${item.benhPhu || ''}`, keyword);
   });
 
   if (!filtered.length) {
@@ -3223,7 +3453,7 @@ async function runCaptureSvc() {
 }
 
 function renderSvcList() {
-  const keyword = $('svcSearchInput')?.value.trim().toLowerCase() || '';
+  const keyword = $('svcSearchInput')?.value.trim() || '';
   const container = $('svcList');
   if (!container) return;
   container.innerHTML = '';
@@ -3231,7 +3461,7 @@ function renderSvcList() {
   const filtered = svcTemplates.filter((s) => {
     if (!keyword) return true;
     const text = (s.services || []).map((x) => `${x.dichVu} ${x.tenDichVu || ''}`).join(' ');
-    return `${s.name} ${text}`.toLowerCase().includes(keyword);
+    return matchesViQuery(`${s.name} ${text}`, keyword);
   });
 
   if (!filtered.length) {
@@ -3477,10 +3707,17 @@ async function runServices(svc) {
       await saveSvcMap();
     }
 
-    const { success, total, failed = [], aborted } = activeFrame;
-    if (aborted) setStatus(`Đã dừng chỉ định (${success}/${total} dịch vụ).`, 'warn');
-    else if (failed.length === 0) setStatus(`Chỉ định thành công ${success}/${total} dịch vụ.`, 'ok');
-    else setStatus(`Xong ${success}/${total} dịch vụ — Lỗi: ${failed[0]}`, 'warn');
+    const { success, skipped = 0, total, failed = [], aborted } = activeFrame;
+    const skipTxt = skipped > 0 ? ` (bỏ trùng ${skipped})` : '';
+    if (aborted) setStatus(`Đã dừng chỉ định (${success}/${total} DV${skipTxt}).`, 'warn');
+    else if (failed.length === 0) {
+      setStatus(
+        success === 0 && skipped > 0
+          ? `Tất cả ${skipped}/${total} dịch vụ đã có sẵn trên HIS.`
+          : `Chỉ định thành công ${success}/${total} dịch vụ${skipTxt}.`,
+        'ok'
+      );
+    } else setStatus(`Xong ${success}/${total} DV${skipTxt} — Lỗi: ${failed[0]}`, 'warn');
   } catch (err) {
     setStatus(err.message || 'Lỗi khi chạy chỉ định dịch vụ.', 'err');
   } finally {
@@ -3524,14 +3761,14 @@ async function runCaptureRx() {
 }
 
 function renderRxList() {
-  const keyword = $('rxSearchInput').value.trim().toLowerCase();
+  const keyword = $('rxSearchInput').value.trim();
   const container = $('rxList');
   container.innerHTML = '';
 
   const filtered = rxTemplates.filter((rx) => {
     if (!keyword) return true;
     const drugs = (rx.drugs || []).map((d) => d.thuoc).join(' ');
-    return `${rx.name} ${drugs} ${rx.benhChinh || ''}`.toLowerCase().includes(keyword);
+    return matchesViQuery(`${rx.name} ${drugs} ${rx.benhChinh || ''}`, keyword);
   });
 
   if (!filtered.length) {
@@ -3810,10 +4047,17 @@ async function runPrescription(rx) {
       await saveRxMap();
     }
 
-    const { success, total, failed = [], aborted } = activeFrame;
-    if (aborted) setStatus(`Đã dừng kê đơn (${success}/${total} thuốc).`, 'warn');
-    else if (failed.length === 0) setStatus(`Kê thành công ${success}/${total} thuốc.`, 'ok');
-    else setStatus(`Xong ${success}/${total} thuốc — Lỗi: ${failed[0]}`, 'warn');
+    const { success, skipped = 0, total, failed = [], aborted } = activeFrame;
+    const skipTxt = skipped > 0 ? ` (bỏ trùng ${skipped})` : '';
+    if (aborted) setStatus(`Đã dừng kê đơn (${success}/${total} thuốc${skipTxt}).`, 'warn');
+    else if (failed.length === 0) {
+      setStatus(
+        success === 0 && skipped > 0
+          ? `Tất cả ${skipped}/${total} thuốc đã có sẵn trong đơn.`
+          : `Kê thành công ${success}/${total} thuốc${skipTxt}.`,
+        'ok'
+      );
+    } else setStatus(`Xong ${success}/${total} thuốc${skipTxt} — Lỗi: ${failed[0]}`, 'warn');
   } catch (err) {
     setStatus(err.message || 'Lỗi khi chạy kê đơn.', 'err');
   } finally {
@@ -4039,6 +4283,11 @@ async function showAuthScreen(errorMsg = '') {
   $('authApiKeyWrap').classList.toggle('hidden', !needApiKey);
   if (needApiKey && !$('authApiKey').value) $('authApiKey').value = syncCfg.apiKey || '';
 
+  resetPasswordInputs();
+  if (!$('authUsername').value) {
+    $('authUsername').value = localStorage.getItem(LAST_LOGIN_KEY) || '';
+  }
+
   setAuthError(errorMsg);
   $('authPassword').value = '';
   $('authOverlay').classList.remove('hidden');
@@ -4161,6 +4410,7 @@ async function handleAuthSubmit(e) {
     }
 
     await enterAppWithUser(profile, signed.tokens, { migrateExisting: isFirstAdmin });
+	localStorage.setItem(LAST_LOGIN_KEY, loginInput);
     setStatus(`Xin chào, ${profile.displayName || profile.username}!`, 'ok');
   } catch (err) {
     setAuthError(err.message || 'Không thể kết nối Firebase Authentication.');
@@ -4346,7 +4596,7 @@ function openUserModal(user = null) {
   $('umCanEdit').disabled = $('umRole').value === 'admin';
   $('umActive').checked = user ? user.active !== false : true;
   $('umActive').disabled = Boolean(user && user.uid === currentUser?.uid);
-
+  resetPasswordInputs();
   $('userModal').classList.remove('hidden');
   (user ? $('umDisplayName') : $('umUsername')).focus();
 }
@@ -4993,6 +5243,7 @@ $('btnLogout').addEventListener('click', handleLogout);
 $('btnOpenChangePwd').addEventListener('click', () => {
   $('cpOld').value = '';
   $('cpNew').value = '';
+  resetPasswordInputs();
   $('changePwdModal').classList.remove('hidden');
   $('cpOld').focus();
 });
@@ -5050,6 +5301,7 @@ $('btnUpdateDismiss')?.addEventListener('click', () => {
 
 applyDisplayPrefs();
 initClearableSearchInputs();
+initPasswordInputs();
 enableDragSort($('fieldsContainer'), '.field-item');
 enableDragSort($('rxDrugsContainer'), '.drug-item');
 enableDragSort($('svcItemsContainer'), '.drug-item');

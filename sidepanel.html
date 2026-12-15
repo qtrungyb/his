@@ -1276,6 +1276,74 @@
       border-top: 1px solid var(--border);
     }
     .pv-steps button { flex: 1 1 auto; }
+	/* Tích chọn từng mục & đổi nhanh Số ngày / Đối tượng trong Xem nhanh */
+    .pv-sec-tools { display: inline-flex; align-items: center; gap: 5px; }
+    .pv-mini-ctrl {
+      width: auto !important;
+      padding: 2px 6px !important;
+      height: 22px;
+      font-size: 11px !important;
+      font-weight: 500;
+      border-radius: 5px !important;
+      background: var(--bg) !important;
+      border: 1px solid var(--border-strong) !important;
+      color: var(--text) !important;
+    }
+    .pv-mini-num {
+      width: 48px !important;
+      padding: 2px 5px !important;
+      height: 22px;
+      text-align: center;
+      font-size: 11px !important;
+      font-weight: 600;
+      border-radius: 5px !important;
+      background: var(--bg) !important;
+      border: 1px solid var(--border-strong) !important;
+    }
+    .pv-check-line {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 2px 3px;
+      border-radius: 5px;
+      cursor: pointer;
+      transition: background 0.12s, opacity 0.12s;
+    }
+    .pv-check-line:hover { background: var(--surface-hover); }
+    .pv-check-line input[type="checkbox"] {
+      accent-color: var(--accent);
+      width: 13px;
+      height: 13px;
+      flex-shrink: 0;
+      cursor: pointer;
+    }
+    .pv-check-line.is-unchecked { opacity: 0.42; }
+    .pv-check-line.is-unchecked .pv-line-main { text-decoration: line-through; }
+
+    /* Ô mật khẩu có nút con mắt & cảnh báo CapsLock / Unikey */
+    .pwd-wrap { position: relative; display: flex; align-items: center; width: 100%; }
+    .pwd-wrap input { padding-right: 32px !important; }
+    .pwd-eye {
+      position: absolute;
+      right: 4px;
+      width: 24px;
+      height: 24px;
+      border-radius: 5px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--muted);
+    }
+    .pwd-eye:hover { background: var(--surface-hover); color: var(--text); }
+    .pwd-warn {
+      font-size: 11px;
+      color: var(--warn);
+      background: var(--warn-soft);
+      padding: 4px 7px;
+      border-radius: 6px;
+      line-height: 1.35;
+      margin-top: 2px;
+    }
   </style>
 </head>
 <body>

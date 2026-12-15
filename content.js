@@ -1,5 +1,5 @@
 (() => {
-  if (window.__HIS_AUTOFILL__?.version === 11) return;
+  if (window.__HIS_AUTOFILL__?.version === 12) return;
 
   let lastSnapshot = [];
   let isPicking = false;
@@ -805,7 +805,7 @@
     return hasDrugCol && hasMetaCol ? { cols, headerRow } : null;
   }
 
-  function capturePrescription({ map = {} }) {
+  function capturePrescription({ map = {}, silent = false }) {
     let targetTable = null;
     let detected = null;
 
@@ -871,6 +871,7 @@
       drugs.push({
         kho: (cols.kho !== undefined ? getCellText(cells[cols.kho]) : '') || fallbackKho,
         thuoc,
+        tenThuoc: ten && ten !== thuoc ? ten : '',
         soLuong: cleanNum(rawSl),
         lieuLan: cols.lieuLan !== undefined ? cleanNum(getCellText(cells[cols.lieuLan])) : '',
         soLan: cols.soLan !== undefined ? cleanNum(getCellText(cells[cols.soLan])) : '',
@@ -886,7 +887,7 @@
       if (ldEl) loiDan = (ldEl.value || ldEl.textContent || '').trim();
     }
 
-    if (drugs.length > 0) highlight(targetTable, '#0ea5e9', `Đã quét ${drugs.length} thuốc`);
+    if (!silent && drugs.length > 0) highlight(targetTable, '#0ea5e9', `Đã quét ${drugs.length} thuốc`);
     return { matchedFrame: true, drugs, loiDan, defaultKho: fallbackKho };
   }
 
@@ -943,18 +944,39 @@
     }
   }
 
-  async function fillPrescription({ map = {}, drugs = [], loiDan = '' }) {
+  function isDuplicateDrug(drug, existingDrugs = []) {
+    const code = normViText(drug?.thuoc);
+    const name = normViText(drug?.tenThuoc);
+    if (!code && !name) return false;
+    return existingDrugs.some((ex) => {
+      const exCode = normViText(ex?.thuoc);
+      const exName = normViText(ex?.tenThuoc);
+      if (code && (code === exCode || code === exName)) return true;
+      if (name && (name === exCode || name === exName)) return true;
+      if (code.length >= 5 && (exCode.includes(code) || exName.includes(code))) return true;
+      return false;
+    });
+  }
+
+  async function fillPrescription({ map = {}, drugs = [], loiDan = '', skipExisting = true }) {
     const hasThuoc = Boolean(map.thuoc && document.querySelector(map.thuoc));
     const hasBtnChon = Boolean(map.btnChon && document.querySelector(map.btnChon));
     if (!hasThuoc || !hasBtnChon) return { matchedFrame: false };
 
     rxAborted = false;
+    const existingDrugs = skipExisting ? capturePrescription({ map, silent: true })?.drugs || [] : [];
     let success = 0;
+    let skipped = 0;
     const failed = [];
 
     for (let i = 0; i < drugs.length; i++) {
       if (rxAborted) break;
       const d = drugs[i];
+
+      if (skipExisting && isDuplicateDrug(d, existingDrugs)) {
+        skipped++;
+        continue;
+      }
 
       if (d.kho && map.kho) {
         const okKho = await selectHisDropdown(map.kho, d.kho, { skipIfMatched: true });
@@ -1004,7 +1026,7 @@
       await fillQuickInput(map.loiDan, loiDan);
     }
 
-    return { matchedFrame: true, success, total: drugs.length, failed, aborted: rxAborted };
+    return { matchedFrame: true, success, skipped, total: drugs.length, failed, aborted: rxAborted };
   }
 
   function stopPrescription() {
@@ -1054,7 +1076,7 @@
     return cols.dichVu !== undefined && hasMeta ? { cols, headerRow } : null;
   }
 
-  function captureServices({ map = {} }) {
+  function captureServices({ map = {}, silent = false }) {
     let targetTable = null;
     let detected = null;
 
@@ -1122,7 +1144,7 @@
       });
     }
 
-    if (services.length > 0) highlight(targetTable, '#2563eb', `Đã quét ${services.length} dịch vụ`);
+    if (!silent && services.length > 0) highlight(targetTable, '#2563eb', `Đã quét ${services.length} dịch vụ`);
     return { matchedFrame: true, services };
   }
 
@@ -1143,18 +1165,44 @@
     }
   }
 
-  async function fillServices({ map = {}, services = [] }) {
+  function isDuplicateService(svc, existingServices = []) {
+    const code = normViText(svc?.dichVu);
+    const name = normViText(svc?.tenDichVu);
+    const detail = normViText(svc?.chiTiet);
+    if (!code && !name) return false;
+    return existingServices.some((ex) => {
+      const exCode = normViText(ex?.dichVu);
+      const exName = normViText(ex?.tenDichVu);
+      const matched =
+        (code && (code === exCode || code === exName)) ||
+        (name && (name === exCode || name === exName)) ||
+        (code.length >= 5 && (exCode.includes(code) || exName.includes(code)));
+      if (!matched) return false;
+      const exDetail = normViText(ex?.chiTiet);
+      if (detail && exDetail && detail !== exDetail) return false;
+      return true;
+    });
+  }
+
+  async function fillServices({ map = {}, services = [], skipExisting = true }) {
     const hasDv = Boolean(map.dichVu && document.querySelector(map.dichVu));
     const hasBtn = Boolean(map.btnChon && document.querySelector(map.btnChon));
     if (!hasDv || !hasBtn) return { matchedFrame: false };
 
     rxAborted = false;
+    const existingServices = skipExisting ? captureServices({ map, silent: true })?.services || [] : [];
     let success = 0;
+    let skipped = 0;
     const failed = [];
 
     for (let i = 0; i < services.length; i++) {
       if (rxAborted) break;
       const s = services[i];
+
+      if (skipExisting && isDuplicateService(s, existingServices)) {
+        skipped++;
+        continue;
+      }
 
       if (s.doiTuong && map.doiTuong) {
         const okDt = await selectHisDropdown(map.doiTuong, s.doiTuong, { skipIfMatched: true });
@@ -1208,7 +1256,7 @@
       await waitForServiceCleared(map.dichVu, 3500);
     }
 
-    return { matchedFrame: true, success, total: services.length, failed, aborted: rxAborted };
+    return { matchedFrame: true, success, skipped, total: services.length, failed, aborted: rxAborted };
   }
   // =========================================================================
   // 6. BỘ MÁY ĐIỀN BIỂU MẪU & HOÀN TÁC
@@ -2888,7 +2936,7 @@
   }
 
   window.__HIS_AUTOFILL__ = {
-    version: 11,
+    version: 12,
     autoDetectHisFields,
     showToast,
     setFloatingRunning,

@@ -120,13 +120,13 @@ async function ensureContentScript(tabId) {
   try {
     checkRes = await chrome.scripting.executeScript({
       target,
-      func: () => window.__HIS_AUTOFILL__?.version === 11
+      func: () => window.__HIS_AUTOFILL__?.version === 12
     });
   } catch {
     target = { tabId, allFrames: false };
     checkRes = await chrome.scripting.executeScript({
       target,
-      func: () => window.__HIS_AUTOFILL__?.version === 11
+      func: () => window.__HIS_AUTOFILL__?.version === 12
     });
   }
 
@@ -221,7 +221,7 @@ async function isSelectorVisibleAllFrames(tabId, selector) {
   });
   return res.some((r) => r.result);
 }
-async function runComboOnTab(tabId, { comboId = null, slotIndex = null, steps = null }) {
+async function runComboOnTab(tabId, { comboId = null, slotIndex = null, steps = null, overrides = null }) {
   if (!tabId) return { ok: false, msg: 'Không xác định được tab HIS.' };
   if (activeRuns.has(tabId)) return { ok: false, msg: 'Đang có kịch bản khác chạy trên tab này.' };
 
@@ -264,11 +264,27 @@ async function runComboOnTab(tabId, { comboId = null, slotIndex = null, steps = 
   const allowSvc = !steps || steps.svc !== false;
   const allowRx = !steps || steps.rx !== false;
 
-  const formObj = allowForm ? templates.find((t) => t.id === combo.formId) : null;
+  const baseForm = allowForm ? templates.find((t) => t.id === combo.formId) : null;
+  const formObj = baseForm
+    ? { ...baseForm, fields: Array.isArray(overrides?.fields) ? overrides.fields : baseForm.fields }
+    : null;
+  const activeForm = formObj && formObj.fields.length > 0 ? formObj : null;
+
   const icdObj = allowIcd ? icdTemplates.find((x) => x.id === combo.icdId) : null;
-  const svcObj = allowSvc ? svcTemplates.find((s) => s.id === combo.svcId) : null;
-  const rxObj = allowRx ? rxTemplates.find((x) => x.id === combo.rxId) : null;
-  const totalSteps = [formObj, icdObj, svcObj, rxObj].filter(Boolean).length;
+
+  const baseSvc = allowSvc ? svcTemplates.find((s) => s.id === combo.svcId) : null;
+  const svcObj = baseSvc
+    ? { ...baseSvc, services: Array.isArray(overrides?.services) ? overrides.services : baseSvc.services }
+    : null;
+  const activeSvc = svcObj && svcObj.services.length > 0 ? svcObj : null;
+
+  const baseRx = allowRx ? rxTemplates.find((r) => r.id === combo.rxId) : null;
+  const rxObj = baseRx
+    ? { ...baseRx, drugs: Array.isArray(overrides?.drugs) ? overrides.drugs : baseRx.drugs }
+    : null;
+  const activeRx = rxObj && rxObj.drugs.length > 0 ? rxObj : null;
+
+  const totalSteps = [activeForm, icdObj, activeSvc, activeRx].filter(Boolean).length;
 
   if (!totalSteps) {
     const msg = `Kịch bản "${combo.name}" chưa gắn bước nào.`;
@@ -292,13 +308,13 @@ async function runComboOnTab(tabId, { comboId = null, slotIndex = null, steps = 
   try {
     await showPageToast(tabId, `Đang chạy: ${combo.name}...`, '#2563eb');
 
-    if (formObj && !runState.aborted) {
+    if (activeForm && !runState.aborted) {
       stepNo++;
-      await emitProgress(`Bước ${stepNo}/${totalSteps}: Điền "${formObj.name}"...`);
-      const res = await execAllFrames(tabId, 'fill', { fields: formObj.fields, mode: uiPrefs.fillMode });
+      await emitProgress(`Bước ${stepNo}/${totalSteps}: Điền "${activeForm.name}"...`);
+      const res = await execAllFrames(tabId, 'fill', { fields: activeForm.fields, mode: uiPrefs.fillMode });
       const filled = new Set();
       res.forEach((r) => (r.filledIndices || []).forEach((i) => filled.add(i)));
-      summary.push(`Mẫu ${filled.size}/${formObj.fields.length}`);
+      summary.push(`Mẫu ${filled.size}/${activeForm.fields.length}`);
       if (filled.size === 0) hasWarning = true;
       await sleep(220);
     }
@@ -313,7 +329,7 @@ async function runComboOnTab(tabId, { comboId = null, slotIndex = null, steps = 
         overwriteSecondary: Boolean(uiPrefs.overwriteIcdPhu)
       });
       const hit = res.find((r) => r.matchedFrame);
-	  if (hit?.healedIcdMap) {
+      if (hit?.healedIcdMap) {
         icdMap = { ...icdMap, ...hit.healedIcdMap };
         await chrome.storage.local.set({ [STORAGE_KEYS.icdMap]: icdMap });
       }
@@ -328,12 +344,13 @@ async function runComboOnTab(tabId, { comboId = null, slotIndex = null, steps = 
       }
       await sleep(220);
     }
-    if (svcObj && !runState.aborted) {
+
+    if (activeSvc && !runState.aborted) {
       stepNo++;
-      await emitProgress(`Bước ${stepNo}/${totalSteps}: Đang chỉ định ${svcObj.services.length} dịch vụ...`);
+      await emitProgress(`Bước ${stepNo}/${totalSteps}: Đang chỉ định ${activeSvc.services.length} dịch vụ...`);
       const res = await execAllFrames(tabId, 'fillServices', {
         map: svcMap,
-        services: svcObj.services
+        services: activeSvc.services
       });
       const svcFrame = res.find((r) => r.matchedFrame);
       if (svcFrame?.healedSvcMap) {
@@ -344,12 +361,14 @@ async function runComboOnTab(tabId, { comboId = null, slotIndex = null, steps = 
         summary.push('Không thấy khung Dịch vụ');
         hasWarning = true;
       } else {
-        summary.push(`DV ${svcFrame.success}/${svcFrame.total}`);
+        const skipTxt = svcFrame.skipped ? ` (bỏ trùng ${svcFrame.skipped})` : '';
+        summary.push(`DV ${svcFrame.success}/${svcFrame.total}${skipTxt}`);
         if (svcFrame.failed?.length || svcFrame.aborted) hasWarning = true;
       }
       await sleep(220);
     }
-    if (rxObj && !runState.aborted) {
+
+    if (activeRx && !runState.aborted) {
       stepNo++;
       if (comboConfig.rxTabBtn) {
         const rxVisible = rxMap.thuoc ? await isSelectorVisibleAllFrames(tabId, rxMap.thuoc) : false;
@@ -361,14 +380,14 @@ async function runComboOnTab(tabId, { comboId = null, slotIndex = null, steps = 
       }
 
       if (!runState.aborted) {
-        await emitProgress(`Bước ${stepNo}/${totalSteps}: Đang kê ${rxObj.drugs.length} thuốc...`);
+        await emitProgress(`Bước ${stepNo}/${totalSteps}: Đang kê ${activeRx.drugs.length} thuốc...`);
         const res = await execAllFrames(tabId, 'fillPrescription', {
           map: rxMap,
-          drugs: rxObj.drugs,
-          loiDan: rxObj.loiDan || ''
+          drugs: activeRx.drugs,
+          loiDan: activeRx.loiDan || ''
         });
         const activeFrame = res.find((r) => r.matchedFrame);
-		if (activeFrame?.healedRxMap) {
+        if (activeFrame?.healedRxMap) {
           rxMap = { ...rxMap, ...activeFrame.healedRxMap };
           await chrome.storage.local.set({ [STORAGE_KEYS.rxMap]: rxMap });
         }
@@ -376,7 +395,8 @@ async function runComboOnTab(tabId, { comboId = null, slotIndex = null, steps = 
           summary.push('Không thấy khung Kê đơn');
           hasWarning = true;
         } else {
-          summary.push(`Thuốc ${activeFrame.success}/${activeFrame.total}`);
+          const skipTxt = activeFrame.skipped ? ` (bỏ trùng ${activeFrame.skipped})` : '';
+          summary.push(`Thuốc ${activeFrame.success}/${activeFrame.total}${skipTxt}`);
           if (activeFrame.failed?.length || activeFrame.aborted) hasWarning = true;
         }
       }
@@ -448,7 +468,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       const res = await runComboOnTab(tabId, {
         comboId: msg.comboId || null,
         slotIndex: typeof msg.slotIndex === 'number' ? msg.slotIndex : null,
-        steps: msg.steps || null
+        steps: msg.steps || null,
+        overrides: msg.overrides || null
       });
       sendResponse(res);
     })();
