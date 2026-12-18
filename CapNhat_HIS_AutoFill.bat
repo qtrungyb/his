@@ -1,82 +1,105 @@
 @echo off
-title Cai dat / Cap nhat HIS Auto-Fill
+chcp 65001 >nul
 setlocal
-
-:: ================= CAU HINH =================
-set "REPO=qtrungyb/his"
-set "TARGET=C:\HIS-AutoFill"
-:: ============================================
+title Cap nhat tien ich HIS Auto-Fill
 
 set "BAT_FILE=%~f0"
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$p=(Get-Content -LiteralPath $env:BAT_FILE -Raw) -split '(?m)^::PS_START::\r?$', 2; Invoke-Expression $p[1]"
+set "WORK_DIR=%~dp0"
+
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$c = [System.IO.File]::ReadAllText($env:BAT_FILE, [System.Text.Encoding]::UTF8); $m = '#===PS' + '_START==='; $i = $c.IndexOf($m); & ([scriptblock]::Create($c.Substring($i + $m.Length)))"
+
 echo.
 pause
 exit /b
 
-::PS_START::
+#===PS_START===
 $ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
+Add-Type -AssemblyName System.IO.Compression
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+
+$Repo    = 'qtrungyb/his'
+$WorkDir = [System.IO.Path]::GetFullPath($env:WORK_DIR).TrimEnd('\')
+$BatPath = [System.IO.Path]::GetFullPath($env:BAT_FILE)
+$TmpDir  = Join-Path $WorkDir '_tmp_his_update'
+$ZipPath = Join-Path $TmpDir 'release.zip'
+$ExtDir  = Join-Path $TmpDir 'extracted'
+
+Write-Host '========================================================' -ForegroundColor Cyan
+Write-Host '   TAI VA CAP NHAT TIEN ICH HIS AUTO-FILL' -ForegroundColor Cyan
+Write-Host '========================================================' -ForegroundColor Cyan
+Write-Host "Thu muc cai dat: $WorkDir`n" -ForegroundColor DarkGray
+
 try {
-    Write-Host "========================================================" -ForegroundColor Cyan
-    Write-Host "  TAI VA CAP NHAT TIEN ICH HIS AUTO-FILL" -ForegroundColor Cyan
-    Write-Host "========================================================" -ForegroundColor Cyan
-    Write-Host ""
+    Write-Host "Dang kiem tra phien ban moi nhat tu GitHub ($Repo)..." -ForegroundColor Yellow
+    $headers = @{
+        'User-Agent' = 'HIS-AutoFill-Updater'
+        'Accept'     = 'application/vnd.github+json'
+    }
+    $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/latest" -Headers $headers
 
-    $repo = $env:REPO.Trim()
-    $target = $env:TARGET.Trim()
-
-    $isNew = -not (Test-Path (Join-Path $target 'manifest.json'))
-    Write-Host "Dang kiem tra phien ban moi nhat tu GitHub ($repo)..." -ForegroundColor Cyan
-
-    $headers = @{ 'User-Agent' = 'HIS-AutoFill-Updater' }
-    $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/releases/latest" -Headers $headers
-    $ver = if ($rel.tag_name) { $rel.tag_name } else { 'latest' }
-    $asset = $rel.assets | Where-Object { $_.name -like '*.zip' } | Select-Object -First 1
-
-    if ($asset) {
-        $url = $asset.browser_download_url
-    } elseif ($rel.zipball_url) {
-        $url = $rel.zipball_url
-    } else {
-        throw "Ban phat hanh $ver khong co goi tai ve."
+    $verTag = if ($rel.tag_name) { $rel.tag_name } else { $rel.name }
+    $zipAsset = $null
+    if ($rel.assets) {
+        $zipAsset = $rel.assets | Where-Object { $_.name -match '\.zip$' } | Select-Object -First 1
+    }
+    $downloadUrl = if ($zipAsset) { $zipAsset.browser_download_url } else { $rel.zipball_url }
+    if (-not $downloadUrl) {
+        throw 'Khong tim thay lien ket tep .zip trong ban Release nay.'
     }
 
-    $zip = Join-Path $env:TEMP 'his_autofill_latest.zip'
-    $ext = Join-Path $env:TEMP 'his_autofill_extract'
-
-    Write-Host "Dang tai phien ban $ver..." -ForegroundColor Cyan
-    Invoke-WebRequest -Uri $url -Headers $headers -OutFile $zip -UseBasicParsing
-
-    if (Test-Path $ext) { Remove-Item $ext -Recurse -Force }
-    Expand-Archive -Path $zip -DestinationPath $ext -Force
-
-    $mf = Get-ChildItem -Path $ext -Filter 'manifest.json' -Recurse | Select-Object -First 1
-    if (-not $mf) {
-        throw "Khong tim thay manifest.json trong goi tai ve. Hay kiem tra lai cac tep tren GitHub."
+    if (Test-Path -LiteralPath $TmpDir) {
+        Remove-Item -LiteralPath $TmpDir -Recurse -Force
     }
+    [void][System.IO.Directory]::CreateDirectory($ExtDir)
 
-    New-Item -ItemType Directory -Path $target -Force | Out-Null
-    Copy-Item -Path (Join-Path $mf.DirectoryName '*') -Destination $target -Recurse -Force
-    Remove-Item $zip, $ext -Recurse -Force -ErrorAction SilentlyContinue
-
-    Write-Host ""
-    Write-Host "[THANH CONG] Da cap nhat HIS Auto-Fill ($ver) vao: $target" -ForegroundColor Green
-    if ($isNew) {
-        Write-Host "-> CAI LAN DAU: Bat [Che do danh cho nha phat trien] -> [Tai tien ich da giai nen] -> Chon $target" -ForegroundColor Yellow
-    } else {
-        Write-Host "-> CAP NHAT: Bam nut xoay [Tai lai / Reload] tren the HIS Auto-Fill trong Chrome." -ForegroundColor Yellow
-    }
-
-    Write-Host ""
-    Write-Host "Dang mo trang quan ly tien ich..." -ForegroundColor Cyan
+    Write-Host "Dang tai phien ban $verTag..." -ForegroundColor Cyan
+    $wc = New-Object System.Net.WebClient
+    $wc.Headers.Add('User-Agent', 'HIS-AutoFill-Updater')
     try {
-        Start-Process "chrome.exe" "chrome://extensions/"
-    } catch {
-        try { Start-Process "msedge.exe" "edge://extensions/" } catch {}
+        $wc.DownloadFile($downloadUrl, $ZipPath)
+    } finally {
+        $wc.Dispose()
     }
-} catch {
-    Write-Host ""
-    Write-Host "[LOI] $($_.Exception.Message)" -ForegroundColor Red
-    Write-Host "Goi y: Kiem tra lai mang, kho GitHub phai o che do Public va da Publish Release." -ForegroundColor Yellow
+
+    Write-Host 'Dang giai nen va cap nhat tep...' -ForegroundColor Cyan
+    [System.IO.Compression.ZipFile]::ExtractToDirectory($ZipPath, $ExtDir)
+
+    $manifestFile = Get-ChildItem -LiteralPath $ExtDir -Filter 'manifest.json' -Recurse -File |
+        Sort-Object { $_.FullName.Length } |
+        Select-Object -First 1
+    if (-not $manifestFile) {
+        throw 'Khong tim thay manifest.json trong goi tai ve.'
+    }
+    $sourceRoot = $manifestFile.DirectoryName
+
+    $copied = 0
+    $files = [System.IO.Directory]::GetFiles($sourceRoot, '*', [System.IO.SearchOption]::AllDirectories)
+    foreach ($src in $files) {
+        $relPath = $src.Substring($sourceRoot.Length + 1)
+        $dst = Join-Path $WorkDir $relPath
+        if ($dst -ieq $BatPath) { continue }
+
+        $dstDir = [System.IO.Path]::GetDirectoryName($dst)
+        if (-not [System.IO.Directory]::Exists($dstDir)) {
+            [void][System.IO.Directory]::CreateDirectory($dstDir)
+        }
+        [System.IO.File]::Copy($src, $dst, $true)
+        $copied++
+    }
+
+    Write-Host "`n[OK] Da cap nhat thanh cong phien ban $verTag ($copied tep)." -ForegroundColor Green
+    Write-Host 'Hay mo edge://extensions va bam Tai lai (Reload) tien ich HIS Auto-Fill.' -ForegroundColor White
+}
+catch {
+    Write-Host "`n[LOI] $($_.Exception.Message)" -ForegroundColor Red
+    Write-Host 'Goi y: Kiem tra ket noi mang, quyen ghi thu muc hien tai va kho GitHub Public.' -ForegroundColor Yellow
+    exit 1
+}
+finally {
+    if (Test-Path -LiteralPath $TmpDir) {
+        Remove-Item -LiteralPath $TmpDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
 }
