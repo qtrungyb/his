@@ -90,49 +90,8 @@
       border-bottom: 1px solid var(--border);
       flex-shrink: 0;
     }
-    .header-right {
-      display: flex;
-      align-items: center;
-      justify-content: flex-end;
-      gap: 4px;
-      margin-left: auto;
-      flex: 1;
-      min-width: 0;
-    }
     .brand { font-weight: 600; font-size: 13.5px; letter-spacing: -0.015em; flex-shrink: 0; white-space: nowrap; }
-    .sync-pill {
-      position: relative;
-      display: inline-flex;
-      align-items: center;
-      gap: 5px;
-      font-size: 11.5px;
-      font-weight: 500;
-      color: var(--text-2);
-      padding: 3px 7px 3px 8px;
-      border-radius: 999px;
-      background: var(--surface-2);
-      border: 1px solid var(--border);
-      cursor: pointer;
-      max-width: 100%;
-      min-width: 0;
-      transition: background 0.15s, color 0.15s, border-color 0.15s;
-    }
-    .sync-pill-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-    .sync-pill-chev { color: var(--faint); flex-shrink: 0; }
-    .sync-pill:hover { background: var(--surface-hover); border-color: var(--border-strong); color: var(--text); }
-    .sync-pill.has-warn-dot::after {
-      content: '';
-      position: absolute;
-      top: -2px;
-      right: -2px;
-      width: 7px;
-      height: 7px;
-      border-radius: 50%;
-      background: var(--warn);
-      box-shadow: 0 0 0 1.5px var(--bg);
-      pointer-events: none;
-    }
-
+    
     /* ==================== TOP BANNERS ==================== */
     .top-banner {
       padding: 7px 12px;
@@ -227,19 +186,6 @@
     }
     .sub-tabs button { position: relative; }
 
-    /* Chấm cảnh báo chưa nối ô HIS */
-    .icon-btn.has-warn-dot::after {
-      content: '';
-      position: absolute;
-      top: 4px;
-      right: 4px;
-      width: 7px;
-      height: 7px;
-      border-radius: 50%;
-      background: var(--warn);
-      box-shadow: 0 0 0 1.5px var(--bg);
-      pointer-events: none;
-    }
     .sub-tabs button.has-warn-dot::after {
       content: '';
       display: inline-block;
@@ -301,7 +247,7 @@
     .btn-sm { padding: 5px 9px; font-size: 11.5px; }
 
     /* ==================== PANES & TOOLBARS ==================== */
-    .tab-pane, .settings-pane { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+    .tab-pane { flex: 1; display: flex; flex-direction: column; min-height: 0; }
     .toolbar {
       padding: 8px 12px;
       display: flex;
@@ -367,7 +313,6 @@
       border-color: var(--accent);
       box-shadow: 0 0 0 3px var(--accent-ring);
     }
-    textarea { resize: vertical; }
 
     /* Command Bar Search */
     .search-wrap {
@@ -484,15 +429,13 @@
       border: 1px solid var(--border-strong);
       box-shadow: inset 0 -1.5px 0 var(--border);
     }
-    .flat-row.is-pinned .slot-num,
-    .grid-tile.is-pinned .slot-num {
+    .flat-row.is-pinned .slot-num {
       background: var(--accent-soft);
       color: var(--accent);
       border-color: var(--accent-ring);
       box-shadow: none;
     }
-    .flat-row.is-done .slot-num,
-    .grid-tile.is-done .slot-num {
+    .flat-row.is-done .slot-num {
       background: var(--success-soft);
       color: var(--success);
       border-color: transparent;
@@ -544,43 +487,7 @@
     .meta-sep { color: var(--faint); }
     .pin-mark { color: var(--accent); flex-shrink: 0; }
     .act-more { opacity: 0.4; transition: opacity 0.12s, background 0.12s; }
-    .flat-row:hover .act-more, .grid-tile:hover .act-more { opacity: 1; }
-
-    /* Lưới gọn 2 cột */
-    .combo-grid {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 7px;
-      padding: 2px;
-    }
-    .grid-tile {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 9px;
-      padding: 9px;
-      display: flex;
-      flex-direction: column;
-      justify-content: space-between;
-      gap: 6px;
-      cursor: pointer;
-      min-height: 76px;
-      transition: border-color 0.14s, background 0.14s, transform 0.08s ease;
-    }
-    .grid-tile:hover { border-color: var(--border-strong); background: var(--surface-hover); }
-    .grid-tile:active { transform: scale(0.98); }
-    .grid-tile.is-pinned { border-top: 2px solid var(--accent); }
-    .grid-tile.is-running { border-color: var(--accent); background: var(--accent-soft); }
-    .grid-tile.is-done { border-color: var(--success); background: var(--success-soft); }
-    .grid-tile-title {
-      font-weight: 550;
-      font-size: 12.5px;
-      line-height: 1.3;
-      display: -webkit-box;
-      -webkit-line-clamp: 2;
-      -webkit-box-orient: vertical;
-      overflow: hidden;
-    }
-    .grid-tile-meta { font-size: 10.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .flat-row:hover .act-more { opacity: 1; }
 
     /* ==================== POPOVER MENU ==================== */
     @keyframes popIn {
@@ -876,20 +783,6 @@
     details.flat-fold summary::-webkit-details-marker { display: none; }
     .flat-fold-body { padding-top: 6px; display: flex; flex-direction: column; gap: 4px; }
 
-    .set-action-btn {
-      width: 100%;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      padding: 10px 6px;
-      border-radius: 7px;
-      font-size: 12.5px;
-      font-weight: 500;
-      color: var(--text-2);
-      text-align: left;
-    }
-    .set-action-btn:hover { background: var(--surface-hover); color: var(--text); }
-
     .global-map-card {
       background: var(--surface);
       border: 1px solid var(--border);
@@ -931,9 +824,7 @@
     body.is-locked #btnCaptureIcd,
     body.is-locked #btnAddIcd,
     body.is-locked #btnQuickSaveIcd,
-    body.is-locked #btnCaptureRx,
     body.is-locked #btnNewRx,
-    body.is-locked #btnImport,
     body.is-locked .empty-cta {
       display: none !important;
     }
@@ -953,20 +844,20 @@
     }
     .empty-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-top: 2px; }
 
-    /* ==================== FOOTER TRƯỢT HIỆN 2.5 GIÂY ==================== */
+    /* ==================== FOOTER THÔNG BÁO (HOVER DỪNG ẨN + HOÀN TÁC) ==================== */
     footer {
       position: fixed;
       left: 0;
       right: 0;
       bottom: 0;
       z-index: 60;
-      padding: 8px 12px;
+      padding: 7px 10px 7px 12px;
       font-size: 11.5px;
       font-weight: 500;
       color: var(--text);
       background: var(--surface);
       border-top: 1px solid var(--border-strong);
-      box-shadow: 0 -4px 16px rgba(15, 23, 42, 0.08);
+      box-shadow: 0 -4px 16px rgba(15, 23, 42, 0.1);
       display: flex;
       align-items: center;
       gap: 7px;
@@ -978,8 +869,35 @@
     footer.show {
       opacity: 1;
       transform: translateY(0);
+      pointer-events: auto;
     }
-    footer span:last-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    #statusText {
+      flex: 1;
+      min-width: 0;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    footer.warn #statusText,
+    footer.err #statusText {
+      white-space: normal;
+      line-height: 1.35;
+      display: -webkit-box;
+      -webkit-line-clamp: 3;
+      -webkit-box-orient: vertical;
+    }
+    .status-action {
+      flex-shrink: 0;
+      padding: 3px 8px;
+      border-radius: 5px;
+      font-size: 11px;
+      font-weight: 600;
+      background: var(--accent-soft);
+      color: var(--accent);
+      border: 1px solid var(--accent-ring);
+    }
+    .status-action:hover { background: var(--accent); color: #fff; }
+    .status-close { width: 22px; height: 22px; color: var(--muted); flex-shrink: 0; }
     footer.ok { color: var(--success); }
     footer.warn { color: var(--warn); }
     footer.err { color: var(--danger); }
@@ -1035,12 +953,10 @@
     body.is-compact .flat-title { font-size: 12.5px; }
     body.is-compact .flat-sub { font-size: 10.5px; margin-top: 0; }
     body.is-compact .slot-num { min-width: 19px; height: 19px; font-size: 10px; }
-    body.is-compact .grid-tile { padding: 7px; min-height: 62px; gap: 4px; }
     body.is-compact .set-row { padding: 8px 4px; }
 	/* Phân quyền Admin & Tab cài đặt tự co giãn (3 tab User / 4 tab Admin) */
     body:not(.is-admin) .admin-only { display: none !important; }
     #settingsTabs { display: flex; }
-    #settingsTabs button { flex: 1; }
     footer { z-index: 10100; }
     #confirmModal { z-index: 10050; }
 
@@ -1214,7 +1130,6 @@
       border-color: var(--accent-ring);
       font-weight: 600;
     }
-    .icd-chip .c-num { opacity: 0.72; margin-left: 3px; font-size: 10px; }
 
     /* Nhãn Mới cho kịch bản Admin mới phân chia */
     .new-badge {
@@ -1231,13 +1146,7 @@
 
     /* Nút xem nhanh trên dòng kịch bản (giữ hiện cả khi khóa chỉnh sửa) */
     .row-actions { display: inline-flex; align-items: center; gap: 1px; flex-shrink: 0; }
-    .act-preview { opacity: 0; transition: opacity 0.12s, background 0.12s; }
-    .flat-row:hover .act-preview { opacity: 0.75; }
-    .act-preview:hover { opacity: 1 !important; color: var(--accent); }
-
-    /* Banner thông báo phiên bản mới */
-    .top-banner.update { background: var(--success); }
-
+    
     /* Modal Xem nhanh & Chạy tách bước */
     .pv-body {
       max-height: 250px;
@@ -1271,12 +1180,7 @@
       font-size: 11.5px;
       color: var(--text-2);
     }
-    .pv-line {
-      display: flex;
-      align-items: baseline;
-      justify-content: space-between;
-      gap: 8px;
-    }
+    
     .pv-line-main { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .pv-line-sub { font-size: 10.5px; color: var(--muted); flex-shrink: 0; }
     .pv-steps {
@@ -1418,33 +1322,16 @@
       height: 1px;
       background: var(--border);
     }
-
-    /* Icon loại kịch bản thay cho ô dấu chấm [·] */
-    .slot-num.is-kind {
-      background: var(--surface-2);
-      border-color: var(--border);
-      box-shadow: none;
-      color: var(--muted);
-    }
-    .slot-num.kind-form { color: #2563eb; background: rgba(37, 99, 235, 0.09); border-color: rgba(37, 99, 235, 0.16); }
-    .slot-num.kind-svc { color: #0d9488; background: rgba(13, 148, 136, 0.1); border-color: rgba(13, 148, 136, 0.18); }
-    .slot-num.kind-rx { color: #d97706; background: rgba(217, 119, 6, 0.1); border-color: rgba(217, 119, 6, 0.18); }
-    .slot-num.kind-icd { color: #7c3aed; background: rgba(124, 58, 237, 0.1); border-color: rgba(124, 58, 237, 0.18); }
-    .slot-num.kind-combo { color: var(--accent); background: var(--accent-soft); border-color: var(--accent-ring); }
-
+    
     /* Phân cấp màu nhẹ cho các thành phần trong dòng phụ */
     .m-tag { font-weight: 500; }
     .m-form { color: #2563eb; }
     .m-svc { color: #0d9488; }
     .m-rx { color: #d97706; }
 
-    :root[data-theme="dark"] .slot-num.kind-form,
-    :root[data-theme="dark"] .m-form { color: #60a5fa; }
-    :root[data-theme="dark"] .slot-num.kind-svc,
-    :root[data-theme="dark"] .m-svc { color: #2dd4bf; }
-    :root[data-theme="dark"] .slot-num.kind-rx,
-    :root[data-theme="dark"] .m-rx { color: #fbbf24; }
-    :root[data-theme="dark"] .slot-num.kind-icd { color: #a78bfa; }
+	:root[data-theme="dark"] .m-form { color: #60a5fa; }
+	:root[data-theme="dark"] .m-svc { color: #2dd4bf; }
+	:root[data-theme="dark"] .m-rx { color: #fbbf24; }
 
     /* Thanh tài khoản cố định ở đáy (căn phải: tên đầy đủ + vai trò) */
     .user-footer {
@@ -1469,7 +1356,6 @@
       gap: 6px;
       min-width: 0;
     }
-    .user-footer-main .role-badge { flex-shrink: 0; white-space: nowrap; }
     .user-footer-name {
       font-size: 12px;
       font-weight: 550;
@@ -1548,13 +1434,7 @@
       color: #fff;
       border-color: transparent;
     }
-    .manage-filter-bar {
-      display: flex;
-      align-items: center;
-      gap: 5px;
-      padding-top: 1px;
-    }
-
+    
     /* Nhãn trạng thái liên kết kịch bản & nút chạy lẻ ▶ */
     .usage-tag {
       font-size: 10.5px;
@@ -1594,6 +1474,296 @@
       height: 28px;
       font-size: 12px;
       padding: 4px 8px;
+    }
+	
+
+    /* Nhãn theo dõi cấp mẫu & trạng thái trong Modal phân chia/thu hồi */
+    .user-assigned {
+      font-size: 10.5px;
+      color: var(--accent);
+      margin-top: 2px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .assign-badge {
+      font-size: 10px;
+      font-weight: 600;
+      padding: 1px 6px;
+      border-radius: 999px;
+      flex-shrink: 0;
+    }
+    .assign-badge.kept { background: var(--success-soft); color: var(--success); }
+    .assign-badge.adding { background: var(--accent-soft); color: var(--accent); }
+    .assign-badge.revoking { background: var(--danger-soft); color: var(--danger); }
+    .check-item.is-revoking .check-item-text { text-decoration: line-through; color: var(--muted); }
+	/* Nhóm phím tắt Alt+1..5 (keycap nổi bật) vs Số thứ tự thường (chìm nhẹ) */
+    .slot-num.is-hotkey {
+      min-width: 26px;
+      background: var(--accent-soft);
+      color: var(--accent);
+      border: 1px solid var(--accent-ring);
+      box-shadow: inset 0 -1.5px 0 var(--accent-ring);
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+    .flat-row:hover .slot-num.is-hotkey {
+      background: var(--accent);
+      color: #fff;
+      border-color: var(--accent);
+      box-shadow: none;
+    }
+    .flat-row.is-running .slot-num,
+    .flat-row.is-done .slot-num {
+      min-width: 26px;
+    }
+    .slot-num.is-idx,
+    .flat-row.is-pinned .slot-num.is-idx {
+      min-width: 26px;
+      background: transparent;
+      border-color: transparent;
+      box-shadow: none;
+      color: var(--faint);
+      font-weight: 500;
+    }
+    .flat-row:hover .slot-num.is-idx {
+      color: var(--text-2);
+      background: var(--surface-2);
+    }
+    .slot-num.is-idx.is-match {
+      background: var(--success-soft);
+      color: var(--success);
+      border-color: rgba(5, 150, 105, 0.28);
+      font-weight: 600;
+    }
+
+    /* Ẩn gọn dòng Kỹ thuật từng ô trong trình sửa Biểu mẫu cho tới khi bật </> */
+    #fieldsContainer:not(.show-tech) .field-item details.tech-box { display: none; }
+	/* Nút icon nổi màu nhấn & icon kèm chấm số */
+    .icon-btn.soft-ico { background: var(--accent-soft); color: var(--accent); }
+    .icon-btn.soft-ico:hover { background: var(--accent); color: #fff; }
+    .icon-sq { width: 29px; height: 29px; padding: 0 !important; flex-shrink: 0; }
+
+    .icon-badge-btn { position: relative; }
+    .icon-badge-btn .mini-badge {
+      position: absolute;
+      top: -3px;
+      right: -3px;
+      min-width: 14px;
+      height: 14px;
+      padding: 0 3px;
+      border-radius: 999px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 9px;
+      font-weight: 700;
+      line-height: 1;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--accent);
+      color: #fff;
+      box-shadow: 0 0 0 1.5px var(--bg);
+      pointer-events: none;
+    }
+    .icon-badge-btn .mini-badge:empty { display: none; }
+
+    /* Tab con & Tab Cài đặt dạng SVG (chỉ hiện chữ ở tab đang chọn) */
+    .sub-tabs.icon-tabs button {
+      flex: 1;
+      gap: 4px;
+      padding: 5px 4px;
+      transition: flex 0.16s ease, background 0.15s, color 0.15s;
+    }
+    .sub-tabs.icon-tabs button:not(.active) .tab-lbl { display: none; }
+    .sub-tabs.icon-tabs button.has-warn-dot::after {
+      position: absolute;
+      top: 3px;
+      right: 4px;
+      margin: 0;
+    }
+
+    /* Nút Tâm ngắm (chọn ô HIS) tự báo trạng thái đã nối / chưa nối bằng màu */
+    .f-pick.is-linked, .m-pick.is-linked {
+      background: var(--success-soft);
+      color: var(--success);
+    }
+    .f-pick.is-linked:hover, .m-pick.is-linked:hover {
+      background: var(--success);
+      color: #fff;
+    }
+    .f-pick.is-unlinked, .m-pick.is-unlinked {
+      background: var(--warn-soft);
+      color: var(--warn);
+    }
+    .f-pick.is-unlinked:hover, .m-pick.is-unlinked:hover {
+      background: var(--warn);
+      color: #fff;
+    }
+
+    /* Micro-badge SVG + số cho dòng phụ Tab Chạy nhanh */
+    .flat-sub { gap: 6px; }
+    .m-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      font-size: 11px;
+      font-weight: 550;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .m-pill.m-icd { color: #7c3aed; }
+    .m-pill.m-assigned { color: var(--success); }
+    .m-pill.m-shared { color: var(--muted); max-width: 110px; overflow: hidden; text-overflow: ellipsis; }
+    :root[data-theme="dark"] .m-pill.m-icd { color: #a78bfa; }
+
+    /* Tiêu đề phần có SVG trong Modal Xem nhanh & Icon vai trò thanh đáy */
+    .pv-head-lbl {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      min-width: 0;
+    }
+    .pv-head-lbl > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .pv-head-lbl.m-icd { color: #7c3aed; }
+    :root[data-theme="dark"] .pv-head-lbl.m-icd { color: #a78bfa; }
+
+    .role-ico {
+      width: 20px;
+      height: 20px;
+      border-radius: 6px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      background: var(--surface-2);
+      color: var(--muted);
+    }
+    .role-ico.admin { background: var(--accent-soft); color: var(--accent); }
+	/* Popup Cài đặt nổi — cố định vị trí & chiều cao để không nhảy khi chuyển tab */
+    .settings-modal {
+      z-index: 9800;
+      padding: 46px 10px 42px;
+      align-items: flex-start;
+    }
+    .settings-dialog {
+      max-width: 348px;
+      height: calc(100vh - 88px);
+      max-height: 540px;
+      padding: 0;
+      gap: 0;
+      overflow: hidden;
+    }
+    .settings-dialog .settings-head { padding: 10px 12px; flex-shrink: 0; }
+    .settings-dialog .settings-nav { padding: 8px 12px 4px; flex-shrink: 0; }
+    .settings-dialog .settings-scroll {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      scrollbar-gutter: stable;
+      padding: 4px 12px 12px;
+    }
+
+    /* Giữ thanh chọn ô HIS luôn nổi trên nền mờ popup khi đang Nối HIS */
+    .top-banner.pick { position: relative; z-index: 9900; }
+    .top-banner.inspect { background: #d97706; }
+    :root[data-theme="dark"] .top-banner.inspect { background: #b45309; }
+	/* ==================== PHÂN BIỆT MÀU RÕ RÀNG CHO TAB & SEGMENTED ==================== */
+    .main-tabs,
+    .sub-tabs,
+    .segmented {
+      border: 1px solid var(--border-strong);
+      background: var(--surface-2);
+    }
+    :root[data-theme="dark"] .main-tabs,
+    :root[data-theme="dark"] .sub-tabs,
+    :root[data-theme="dark"] .segmented {
+      background: rgba(15, 23, 42, 0.72);
+      border-color: rgba(255, 255, 255, 0.12);
+    }
+
+    /* 1. Tab chính: Chạy nhanh (Xanh dương) · Quản lý (Tím chàm) */
+    #mainTabs button.active {
+      color: #fff;
+      font-weight: 600;
+      box-shadow: 0 2px 6px rgba(37, 99, 235, 0.32);
+    }
+    #mainTabs button[data-tab="quick"].active { background: #2563eb; }
+    #mainTabs button[data-tab="manage"].active {
+      background: #6366f1;
+      box-shadow: 0 2px 6px rgba(99, 102, 241, 0.34);
+    }
+
+    /* 2. Cố định độ rộng tab đang chọn để không bao giờ bị cắt chữ (VD: "Tài khoản") */
+    #settingsTabs button,
+    #subTabs button {
+      flex: 1 1 0;
+      min-width: 0;
+      transition: background 0.16s, color 0.16s, box-shadow 0.16s, flex 0.16s;
+    }
+    #settingsTabs button.active,
+    #subTabs button.active {
+      flex: 0 0 auto;
+      padding: 5px 10px;
+      color: #fff !important;
+      font-weight: 600;
+    }
+    #subTabs button.active .sub-cnt {
+      background: rgba(255, 255, 255, 0.24);
+      color: #fff;
+      border-color: transparent;
+    }
+
+    /* 3. Màu riêng từng tab ở Cài đặt (#settingsTabs) — icon vẫn có màu nhẹ khi chưa chọn */
+    #settingsTabs button[data-stab="general"] { color: #2563eb; }
+    #settingsTabs button[data-stab="his"]     { color: #0f766e; }
+    #settingsTabs button[data-stab="data"]    { color: #7c3aed; }
+    #settingsTabs button[data-stab="users"]   { color: #d97706; }
+
+    :root[data-theme="dark"] #settingsTabs button[data-stab="general"] { color: #60a5fa; }
+    :root[data-theme="dark"] #settingsTabs button[data-stab="his"]     { color: #2dd4bf; }
+    :root[data-theme="dark"] #settingsTabs button[data-stab="data"]    { color: #a78bfa; }
+    :root[data-theme="dark"] #settingsTabs button[data-stab="users"]   { color: #fbbf24; }
+
+    #settingsTabs button:not(.active):hover,
+    #subTabs button:not(.active):hover {
+      background: var(--surface-hover);
+    }
+
+    #settingsTabs button[data-stab="general"].active { background: #2563eb; box-shadow: 0 2px 6px rgba(37, 99, 235, 0.34); }
+    #settingsTabs button[data-stab="his"].active     { background: #0f766e; box-shadow: 0 2px 6px rgba(15, 118, 110, 0.34); }
+    #settingsTabs button[data-stab="data"].active    { background: #7c3aed; box-shadow: 0 2px 6px rgba(124, 58, 237, 0.34); }
+    #settingsTabs button[data-stab="users"].active   { background: #d97706; box-shadow: 0 2px 6px rgba(217, 119, 6, 0.34); }
+
+    /* 4. Màu riêng từng tab con ở Quản lý (#subTabs) đồng bộ màu badge */
+    #subTabs button[data-sub="form"] { color: #2563eb; }
+    #subTabs button[data-sub="icd"]  { color: #7c3aed; }
+    #subTabs button[data-sub="svc"]  { color: #0f766e; }
+    #subTabs button[data-sub="rx"]   { color: #d97706; }
+
+    :root[data-theme="dark"] #subTabs button[data-sub="form"] { color: #60a5fa; }
+    :root[data-theme="dark"] #subTabs button[data-sub="icd"]  { color: #a78bfa; }
+    :root[data-theme="dark"] #subTabs button[data-sub="svc"]  { color: #2dd4bf; }
+    :root[data-theme="dark"] #subTabs button[data-sub="rx"]   { color: #fbbf24; }
+
+    #subTabs button[data-sub="form"].active { background: #2563eb; box-shadow: 0 2px 6px rgba(37, 99, 235, 0.34); }
+    #subTabs button[data-sub="icd"].active  { background: #7c3aed; box-shadow: 0 2px 6px rgba(124, 58, 237, 0.34); }
+    #subTabs button[data-sub="svc"].active  { background: #0f766e; box-shadow: 0 2px 6px rgba(15, 118, 110, 0.34); }
+    #subTabs button[data-sub="rx"].active   { background: #d97706; box-shadow: 0 2px 6px rgba(217, 119, 6, 0.34); }
+
+    /* 5. Nút chọn đoạn (Tự động/Sáng/Tối · Gọn/Vừa · Giữ/Thêm/Đè) */
+    .segmented button.active {
+      background: var(--accent);
+      color: #fff;
+      font-weight: 600;
+      box-shadow: 0 1px 4px rgba(37, 99, 235, 0.35);
+    }
+	/* Kéo-thả đổi thứ tự kịch bản Ghim (A1..A5) */
+    .flat-row.is-pinned-draggable .slot-num.is-hotkey { cursor: grab; }
+    .flat-row.is-pinned-draggable .slot-num.is-hotkey:active { cursor: grabbing; }
+    .flat-row.is-pinned-draggable.dragging {
+      opacity: 0.42;
+      background: var(--accent-soft);
+      border: 1px dashed var(--accent);
     }
   </style>
 </head>
@@ -1637,32 +1807,31 @@
     </div>
     <button type="button" id="btnStopRun">Dừng</button>
   </div>
-  <div id="updateBanner" class="top-banner update hidden">
+  <div id="inspectBanner" class="top-banner inspect hidden">
     <div class="top-banner-lead">
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>
-      <span id="updateBannerText">Có bản cập nhật mới</span>
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+      <span id="inspectBannerText">Đang quản lý kho của —</span>
     </div>
-    <div class="row-gap">
-      <button type="button" id="btnUpdateDownload">Tải về</button>
-      <button type="button" id="btnUpdateDismiss" title="Ẩn thông báo bản này">×</button>
-    </div>
+    <button type="button" id="btnExitInspect">Về Admin</button>
   </div>
   <!-- ==================== TAB 1: CHẠY NHANH ==================== -->
   <div id="tabQuick" class="tab-pane">
     <section id="quickToolbar" class="toolbar">
       <div class="row-gap">
         <input type="text" id="comboSearchInput" placeholder="Tìm kịch bản..." />
+        <button type="button" id="btnComboSort" class="icon-btn" title="Sắp xếp: Hay dùng">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m3 16 4 4 4-4M7 20V4M21 8l-4-4-4 4M17 4v16"/></svg>
+        </button>
         <div id="newSplitBtn" class="split-btn">
-          <button type="button" id="btnQuickSaveCase" class="split-main" title="Chụp ca đang mở trên HIS thành kịch bản">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
-            <span>Lưu ca</span>
+          <button type="button" id="btnQuickSaveCase" class="split-main" style="padding:0 8px;" title="Chụp ca đang mở trên HIS thành kịch bản">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M12 8v8M8 12h8"/></svg>
           </button>
-          <button type="button" id="btnNewMenu" class="split-caret" title="Tùy chọn tạo khác">
+          <button type="button" id="btnNewMenu" class="split-caret" title="Ghi ca tự động / Tạo thủ công">
             <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
           </button>
         </div>
       </div>
-	  <div id="icdFilterBar" class="icd-chips hidden"></div>
+      <div id="icdFilterBar" class="icd-chips hidden"></div>
     </section>
 
     <div class="scroll-area">
@@ -1800,49 +1969,76 @@
   <!-- ==================== TAB 2: QUẢN LÝ ==================== -->
   <div id="tabManage" class="tab-pane hidden">
     <section id="manageHeader" class="toolbar">
-      <div class="sub-tabs" id="subTabs">
-        <button type="button" data-sub="form" class="active">Biểu mẫu<span class="sub-cnt" id="cntSubForm"></span></button>
-        <button type="button" data-sub="icd">Mã bệnh<span class="sub-cnt" id="cntSubIcd"></span></button>
-        <button type="button" data-sub="svc">Dịch vụ<span class="sub-cnt" id="cntSubSvc"></span></button>
-        <button type="button" data-sub="rx">Đơn thuốc<span class="sub-cnt" id="cntSubRx"></span></button>
-      </div>
-
-      <div id="formBar" class="row-gap">
-        <input type="text" id="searchInput" placeholder="Tìm biểu mẫu..." />
-        <button type="button" id="btnCapture" class="btn-soft btn-sm" title="Lấy dữ liệu đang mở trên form HIS">Lấy HIS</button>
-        <button type="button" id="btnAddForm" class="icon-btn" title="Tạo biểu mẫu mới">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+      <div class="sub-tabs icon-tabs" id="subTabs">
+        <button type="button" data-sub="form" class="active" title="Biểu mẫu khám">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6M8 13h8M8 17h5"/></svg>
+          <span class="tab-lbl">Biểu mẫu</span><span class="sub-cnt" id="cntSubForm"></span>
         </button>
-        <button type="button" id="btnUndo" class="icon-btn" title="Hoàn tác lần điền biểu mẫu gần nhất">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg>
+        <button type="button" data-sub="icd" title="Mã bệnh ICD-10">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.59 13.41 13.42 20.58a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82Z"/><circle cx="7" cy="7" r="1.2" fill="currentColor" stroke="none"/></svg>
+          <span class="tab-lbl">Mã bệnh</span><span class="sub-cnt" id="cntSubIcd"></span>
         </button>
-      </div>
-
-      <div id="icdBar" class="row-gap hidden">
-        <input type="text" id="icdSearchInput" placeholder="Tìm tên bệnh hoặc mã ICD..." />
-        <button type="button" id="btnCaptureIcd" class="btn-soft btn-sm" title="Lấy mã bệnh đang chọn trên HIS">Lấy HIS</button>
-        <button type="button" id="btnAddIcd" class="icon-btn" title="Tạo bộ mã bệnh mới">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+        <button type="button" data-sub="svc" title="Chỉ định dịch vụ (CLS)">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6M10 3v6.5L5.2 18a2 2 0 0 0 1.7 3h10.2a2 2 0 0 0 1.7-3L14 9.5V3"/></svg>
+          <span class="tab-lbl">Dịch vụ</span><span class="sub-cnt" id="cntSubSvc"></span>
         </button>
-      </div>
-	  <div id="svcBar" class="row-gap hidden">
-        <input type="text" id="svcSearchInput" placeholder="Tìm bộ dịch vụ, tên XN, CĐHA..." />
-        <button type="button" id="btnCaptureSvc" class="btn-soft btn-sm" title="Quét bảng Chỉ định dịch vụ đang mở trên HIS">Lấy HIS</button>
-        <button type="button" id="btnNewSvc" class="icon-btn" title="Tạo bộ chỉ định dịch vụ mới">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
-        </button>
-      </div>
-      <div id="rxBar" class="row-gap hidden">
-        <input type="text" id="rxSearchInput" placeholder="Tìm đơn thuốc, mã thuốc..." />
-        <button type="button" id="btnCaptureRx" class="btn-soft btn-sm" title="Quét bảng Toa cấp đang kê trên HIS">Lấy HIS</button>
-        <button type="button" id="btnNewRx" class="icon-btn" title="Tạo đơn thuốc mới">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+        <button type="button" data-sub="rx" title="Đơn thuốc mẫu">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m10.5 20.5 10-10a4.95 4.95 0 1 0-7-7l-10 10a4.95 4.95 0 1 0 7 7Z"/><path d="m8.5 8.5 7 7"/></svg>
+          <span class="tab-lbl">Đơn thuốc</span><span class="sub-cnt" id="cntSubRx"></span>
         </button>
       </div>
 
-      <div id="manageFilterRow" class="manage-filter-bar hidden">
-        <button type="button" id="btnFilterUnused" class="icd-chip" title="Chỉ hiện các mẫu chưa gắn vào kịch bản nào">
-          <span>Chưa gắn kịch bản</span><span class="c-num" id="cntUnusedSub">0</span>
+      <div id="manageActionBar" class="row-gap" style="gap:4px;">
+        <div id="formBar" class="row-gap" style="flex:1; min-width:0; gap:4px;">
+          <input type="text" id="searchInput" placeholder="Tìm biểu mẫu..." />
+          <button type="button" id="btnCapture" class="icon-btn soft-ico" title="Lấy biểu mẫu đang mở trên HIS">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M8 12h8M12 8v8"/></svg>
+          </button>
+          <button type="button" id="btnAddForm" class="icon-btn" title="Tạo biểu mẫu mới">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+          </button>
+          <button type="button" id="btnUndo" class="icon-btn" title="Hoàn tác lần điền biểu mẫu gần nhất">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg>
+          </button>
+        </div>
+
+        <div id="icdBar" class="row-gap hidden" style="flex:1; min-width:0; gap:4px;">
+          <input type="text" id="icdSearchInput" placeholder="Tìm mã ICD..." />
+          <button type="button" id="btnCaptureIcd" class="icon-btn soft-ico" title="Lấy mã bệnh đang chọn trên HIS">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M8 12h8M12 8v8"/></svg>
+          </button>
+          <button type="button" id="btnAddIcd" class="icon-btn" title="Tạo bộ mã bệnh mới">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+          </button>
+        </div>
+
+        <div id="svcBar" class="row-gap hidden" style="flex:1; min-width:0; gap:4px;">
+          <input type="text" id="svcSearchInput" placeholder="Tìm bộ dịch vụ..." />
+          <button type="button" id="btnCaptureSvc" class="icon-btn soft-ico" title="Quét bảng Chỉ định dịch vụ trên HIS">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M8 12h8M12 8v8"/></svg>
+          </button>
+          <button type="button" id="btnNewSvc" class="icon-btn" title="Tạo bộ chỉ định dịch vụ mới">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+          </button>
+        </div>
+
+        <div id="rxBar" class="row-gap hidden" style="flex:1; min-width:0; gap:4px;">
+          <input type="text" id="rxSearchInput" placeholder="Tìm đơn thuốc..." />
+          <button type="button" id="btnCaptureRx" class="icon-btn soft-ico" title="Quét bảng Toa cấp đang kê trên HIS">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M8 12h8M12 8v8"/></svg>
+          </button>
+          <button type="button" id="btnNewRx" class="icon-btn" title="Tạo đơn thuốc mới">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+          </button>
+        </div>
+
+        <button type="button" id="btnFilterUnused" class="icon-btn icon-badge-btn hidden" title="Chỉ hiện mẫu chưa gắn kịch bản">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m18.84 12.25 1.72-1.71a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="m5.17 11.75-1.71 1.71a5 5 0 0 0 7.07 7.07l1.71-1.71"/><line x1="8" y1="2" x2="8" y2="5"/><line x1="2" y1="8" x2="5" y2="8"/><line x1="16" y1="19" x2="16" y2="22"/><line x1="19" y1="16" x2="22" y2="16"/></svg>
+          <span class="mini-badge" id="cntUnusedSub"></span>
+        </button>
+
+        <button type="button" id="btnManageSort" class="icon-btn" title="Sắp xếp: Mặc định">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m3 16 4 4 4-4M7 20V4M21 8l-4-4-4 4M17 4v16"/></svg>
         </button>
       </div>
     </section>
@@ -1879,15 +2075,24 @@
           <div class="field-search-bar">
             <input type="text" id="fieldFilterInput" placeholder="Lọc nhanh tên mục hoặc nội dung..." />
             <span id="fieldFilterCount" class="state-text">0 mục</span>
+            <button type="button" id="btnToggleFormTech" class="icon-btn sm" title="Hiện/ẩn phần Kỹ thuật (Selector, loại ô, độ trễ)">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+            </button>
           </div>
 
           <div id="fieldsContainer" class="stack"></div>
 
           <div class="editor-footer">
             <div class="row-gap" style="gap:4px;">
-              <button type="button" id="btnAppendCaptureForm" class="btn-ghost btn-sm" title="Quét thêm các ô đang có chữ trên HIS vào mẫu này">Quét thêm</button>
-              <button type="button" id="btnMultiPick" class="btn-soft btn-sm" title="Click liên tiếp nhiều ô trên HIS">Chấm ô</button>
-              <button type="button" id="btnAddField" class="btn-ghost btn-sm" title="Thêm 1 dòng trống">+ Dòng</button>
+              <button type="button" id="btnAppendCaptureForm" class="icon-btn" title="Quét thêm các ô đang có chữ trên HIS vào mẫu này">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M8 12h8M12 8v8"/></svg>
+              </button>
+              <button type="button" id="btnMultiPick" class="icon-btn soft-ico" title="Chấm ô liên hoàn: click liên tiếp nhiều ô trên HIS">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg>
+              </button>
+              <button type="button" id="btnAddField" class="icon-btn" title="Thêm 1 dòng trống">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+              </button>
             </div>
             <div class="row-gap" style="gap:4px;">
               <button type="button" id="btnCancel2" class="btn-ghost btn-sm">Hủy</button>
@@ -1902,7 +2107,9 @@
         <div id="icdQuickBox" class="quick-icd-bar">
           <input type="text" id="quickIcdChinh" list="dlIcdCatalog" placeholder="Bệnh chính" title="Mã ICD bệnh chính (VD: E78.2)" />
           <input type="text" id="quickIcdPhu" list="dlIcdPhuCatalog" placeholder="Bệnh phụ (dấu ,)" title="VD: M10.0, R20.2" />
-          <button type="button" id="btnQuickFillIcd" class="btn-primary btn-sm" title="Điền ngay lên HIS">Điền</button>
+          <button type="button" id="btnQuickFillIcd" class="btn-primary icon-sq" title="Điền ngay mã bệnh lên HIS">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.14v13.72a1 1 0 0 0 1.52.85l11-6.86a1 1 0 0 0 0-1.7l-11-6.86A1 1 0 0 0 8 5.14Z"/></svg>
+          </button>
           <button type="button" id="btnQuickSaveIcd" class="icon-btn" title="Lưu thành bộ mẫu">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2Z"/><path d="M17 21v-8H7v8M7 3v5h8"/></svg>
           </button>
@@ -1970,7 +2177,9 @@
           </button>
 
           <div class="editor-footer">
-            <button type="button" id="btnAppendCaptureSvc" class="btn-soft btn-sm" title="Quét thêm dịch vụ đang có trên bảng HIS vào bộ này">Quét thêm HIS</button>
+            <button type="button" id="btnAppendCaptureSvc" class="icon-btn soft-ico" title="Quét thêm dịch vụ đang có trên bảng HIS vào bộ này">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M8 12h8M12 8v8"/></svg>
+            </button>
             <div class="row-gap">
               <button type="button" id="btnSvcCancel2" class="btn-ghost btn-sm">Hủy</button>
               <button type="button" id="btnSvcSave" class="btn-primary btn-sm">Lưu bộ DV</button>
@@ -2024,7 +2233,9 @@
           </details>
 
           <div class="editor-footer">
-            <button type="button" id="btnAppendCaptureRx" class="btn-soft btn-sm" title="Quét thêm thuốc đang kê trên bảng Toa cấp HIS vào đơn này">Quét thêm HIS</button>
+            <button type="button" id="btnAppendCaptureRx" class="icon-btn soft-ico" title="Quét thêm thuốc đang kê trên bảng Toa cấp HIS vào đơn này">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M8 12h8M12 8v8"/></svg>
+            </button>
             <div class="row-gap">
               <button type="button" id="btnRxCancel2" class="btn-ghost btn-sm">Hủy</button>
               <button type="button" id="btnRxSave" class="btn-primary btn-sm">Lưu đơn</button>
@@ -2035,31 +2246,43 @@
     </div>
   </div>
 
-  <!-- ==================== TRANG CÀI ĐẶT (3 TAB PHẲNG) ==================== -->
-  <div id="settingsView" class="settings-pane hidden">
-    <div class="settings-head">
-      <strong style="font-size:13px;">Cài đặt</strong>
-      <button type="button" id="btnCloseSettings" class="btn-ghost btn-sm">
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
-        <span>Quay lại</span>
-      </button>
-    </div>
+  <!-- ==================== POPUP CÀI ĐẶT ==================== -->
+  <div id="settingsView" class="modal-backdrop settings-modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card settings-dialog">
+      <div class="settings-head">
+        <strong id="settingsModalTitle" style="font-size:13.5px;">Cài đặt</strong>
+        <button type="button" id="btnCloseSettings" class="icon-btn sm" title="Đóng (Esc)">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
 
-    <div class="settings-nav">
-      <div class="sub-tabs" id="settingsTabs">
-        <button type="button" data-stab="general" class="active">Chung</button>
-        <button type="button" data-stab="his">Nối HIS</button>
-        <button type="button" data-stab="data">Dữ liệu</button>
-        <button type="button" data-stab="users" class="admin-only">Tài khoản</button>
+      <div class="settings-nav">
+     <div class="sub-tabs icon-tabs" id="settingsTabs">
+        <button type="button" data-stab="general" class="active" title="Cài đặt chung">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+          <span class="tab-lbl">Chung</span>
+        </button>
+        <button type="button" data-stab="his" title="Kết nối ô HIS">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+          <span class="tab-lbl">Nối HIS</span>
+        </button>
+        <button type="button" data-stab="data" title="Đồng bộ & Dữ liệu">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>
+          <span class="tab-lbl">Dữ liệu</span>
+        </button>
+        <button type="button" data-stab="users" class="admin-only" title="Quản lý tài khoản">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+          <span class="tab-lbl">Tài khoản</span>
+        </button>
       </div>
     </div>
 
-    <div class="scroll-area">
+    <div class="scroll-area settings-scroll">
       <!-- CHUNG -->
       <div id="stabGeneral">
 	    <div class="set-row">
           <div class="set-row-info">
-            <div class="set-row-label">Giao diện (riêng máy này)</div>
+            <div class="set-row-label">Giao diện</div>
           </div>
           <div class="segmented" id="themeSwitch">
             <button type="button" data-theme="auto" class="active">Tự động</button>
@@ -2075,6 +2298,16 @@
           <div class="segmented" id="densitySwitch">
             <button type="button" data-density="compact">Gọn</button>
             <button type="button" data-density="normal" class="active">Vừa</button>
+          </div>
+        </div>
+		  <div class="set-row">
+          <div class="set-row-info">
+            <div class="set-row-label">Khi bấm vào kịch bản</div>
+            <div class="set-row-desc">Chọn Xem trước để kiểm tra thuốc trước khi chạy</div>
+          </div>
+          <div class="segmented" id="comboClickSwitch">
+            <button type="button" data-click="run" class="active">Chạy ngay</button>
+            <button type="button" data-click="preview">Xem trước</button>
           </div>
         </div>
         <div class="set-row">
@@ -2144,8 +2377,14 @@
           </div>
         </div>
 
-        <div style="padding: 0 2px 6px;">
-          <button type="button" id="btnAutoDetectHis" class="btn-primary btn-sm" style="width:100%;">
+        <details id="hisManualFold" class="flat-fold" style="margin-top:4px; border-top:none; padding-top:2px;">
+          <summary>
+            <span>Chỉnh kết nối thủ công (nâng cao)</span>
+            <svg class="chev" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+          </summary>
+          <div class="flat-fold-body">
+            <div style="padding: 0 2px 4px;">
+              <button type="button" id="btnAutoDetectHis" class="btn-primary btn-sm" style="width:100%;">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/></svg>
             <span>Tự động nhận diện HIS (1 chạm)</span>
           </button>
@@ -2188,7 +2427,9 @@
                   <span title='Nút tab "Kê đơn" trên HIS'>Nút tab "Kê đơn"</span>
                 </div>
                 <div class="row-gap">
-                  <button type="button" id="btnPickRxTab" class="btn-soft btn-sm">Chọn</button>
+                  <button type="button" id="btnPickRxTab" class="icon-btn sm m-pick is-unlinked" title="Chọn nút tab Kê đơn trên HIS">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg>
+                  </button>
                   <button type="button" id="btnTestRxTab" class="icon-btn sm" title="Kiểm tra trên HIS">
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
                   </button>
@@ -2206,13 +2447,15 @@
           </div>
         </details>
 
-        <div class="set-row" style="margin-top:6px; border-top:1px solid var(--border); border-bottom:none;">
-          <div class="set-row-label" style="font-weight:400; color:var(--muted);">Hiện mã kỹ thuật (Selector)</div>
-          <label class="switch">
-            <input type="checkbox" id="chkShowTech" />
-            <span class="slider"></span>
-          </label>
-        </div>
+       <div class="set-row" style="margin-top:6px; border-top:1px solid var(--border); border-bottom:none;">
+              <div class="set-row-label" style="font-weight:400; color:var(--muted);">Hiện mã kỹ thuật (Selector)</div>
+              <label class="switch">
+                <input type="checkbox" id="chkShowTech" />
+                <span class="slider"></span>
+              </label>
+            </div>
+          </div>
+        </details>
       </div>
 
       <!-- DỮ LIỆU & TÀI KHOẢN CÁ NHÂN -->
@@ -2235,10 +2478,13 @@
 
         <div class="set-row">
           <div class="set-row-info">
-            <div class="set-row-label">Tự động đồng bộ kho riêng</div>
-            <div id="syncInfoText" class="set-row-desc">Sẵn sàng</div>
+            <div class="set-row-label">Đồng bộ kho riêng</div>
+            <div class="row-gap" style="margin-top:2px; gap:5px;">
+              <span id="dataSyncDot" class="dot"></span>
+              <span id="syncInfoText" class="set-row-desc" style="margin-top:0;">Sẵn sàng</span>
+            </div>
           </div>
-          <label class="switch">
+          <label class="switch admin-only" title="Bật/tắt tự động đồng bộ đám mây">
             <input type="checkbox" id="chkSyncEnabled" />
             <span class="slider"></span>
           </label>
@@ -2265,24 +2511,11 @@
           </div>
         </details>
 
-        <div style="margin-top:10px; border-top:1px solid var(--border); padding-top:6px; display:flex; flex-direction:column; gap:2px;">
-          <button type="button" id="btnExport" class="set-action-btn">
-            <span>Xuất file sao lưu (.json)</span>
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="color:var(--muted);"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>
-          </button>
-          <button type="button" id="btnImport" class="set-action-btn">
-            <span>Khôi phục từ file (.json)</span>
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="color:var(--muted);"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/></svg>
-          </button>
-          <input type="file" id="fileImport" accept=".json" class="hidden" />
-        </div>
-
-        <div class="set-row" style="margin-top:6px; border-top:1px solid var(--border); border-bottom:none;">
+        <div class="set-row" style="margin-top:6px; border-top:1px solid var(--border); border-bottom:none; padding-bottom:2px;">
           <div class="set-row-info">
             <div class="set-row-label" id="appVersionText">Phiên bản —</div>
-            <div class="set-row-desc" id="appUpdateStatus">Kiểm tra bản mới từ GitHub Releases</div>
+            <div class="set-row-desc">Tự động cập nhật qua Microsoft Edge Add-ons</div>
           </div>
-          <button type="button" id="btnCheckUpdate" class="btn-ghost btn-sm">Kiểm tra</button>
         </div>
       </div>
 
@@ -2298,6 +2531,7 @@
           </button>
         </div>
         <div id="usersList"></div>
+      </div>
       </div>
     </div>
   </div>
@@ -2330,27 +2564,11 @@
     </div>
     <div class="popover-sep"></div>
     <button type="button" id="popBtnGeneral">
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l-.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
       <span>Cài đặt chung</span>
-    </button>
-    <button type="button" id="popBtnHis">
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
-      <span>Kết nối ô HIS</span>
-      <span id="popHisWarn" class="dot warn hidden" style="margin-left:auto;"></span>
-    </button>
-    <button type="button" id="popBtnData">
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>
-      <span>Đồng bộ & Sao lưu</span>
-    </button>
-    <button type="button" id="popBtnUsers" class="admin-only">
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
-      <span>Quản lý tài khoản</span>
+      <span id="popHisWarn" class="dot warn hidden" style="margin-left:auto;" title="Chưa nối đủ ô HIS"></span>
     </button>
     <div class="popover-sep"></div>
-    <button type="button" id="popBtnChangePwd">
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-      <span>Đổi mật khẩu</span>
-    </button>
     <button type="button" id="popBtnLogout" class="danger">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
       <span>Đăng xuất</span>
@@ -2465,12 +2683,17 @@
       <div class="modal-title">Đổi mật khẩu</div>
       <div class="input-group">
         <label class="input-label" for="cpOld">Mật khẩu hiện tại</label>
-        <input type="password" id="cpOld" />
+        <input type="password" id="cpOld" autocomplete="current-password" />
       </div>
       <div class="input-group">
         <label class="input-label" for="cpNew">Mật khẩu mới (ít nhất 6 ký tự)</label>
-        <input type="password" id="cpNew" />
+        <input type="password" id="cpNew" autocomplete="new-password" />
       </div>
+      <div class="input-group">
+        <label class="input-label" for="cpConfirm">Nhập lại mật khẩu mới</label>
+        <input type="password" id="cpConfirm" autocomplete="new-password" />
+      </div>
+      <div id="cpMatchErr" class="auth-err hidden">Mật khẩu nhập lại chưa khớp.</div>
       <div class="modal-actions">
         <button type="button" id="btnCpCancel" class="btn-ghost btn-sm">Hủy</button>
         <button type="button" id="btnCpSave" class="btn-primary btn-sm">Cập nhật</button>
@@ -2492,11 +2715,11 @@
     </div>
   </div>
   <!-- THANH TÀI KHOẢN CỐ ĐỊNH Ở ĐÁY -->
-  <div id="userFooterBar" class="user-footer" role="button" tabindex="0" title="Bấm để Đổi mật khẩu, Cài đặt hoặc Đăng xuất">
+  <div id="userFooterBar" class="user-footer" role="button" tabindex="0" title="Bấm để mở Cài đặt hoặc Đăng xuất">
     <div class="user-footer-main">
       <span id="botSyncDot" class="dot"></span>
       <span id="botAccName" class="user-footer-name">Chưa đăng nhập</span>
-      <span id="botAccRole" class="role-badge">Người dùng</span>
+      <span id="botAccRole" class="role-ico" title="Người dùng"></span>
     </div>
     <div class="user-footer-right">
       <span class="dot warn user-footer-warn" title="Chưa nối đủ ô HIS"></span>
@@ -2508,6 +2731,10 @@
   <footer id="statusBar">
     <span id="statusDot" class="dot ok"></span>
     <span id="statusText">Sẵn sàng kết nối trang HIS</span>
+    <button type="button" id="btnStatusUndo" class="status-action hidden" title="Hoàn tác các ô biểu mẫu vừa điền">Hoàn tác</button>
+    <button type="button" id="btnStatusClose" class="icon-btn sm status-close" title="Đóng thông báo">
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+    </button>
   </footer>
 
   <datalist id="dlIcdCatalog"></datalist>

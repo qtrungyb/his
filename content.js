@@ -1,5 +1,6 @@
 (() => {
-  if (window.__HIS_AUTOFILL__?.version === 12) return;
+  if (window.__HIS_AUTOFILL__?.version === 13) return;
+  try { window.__HIS_AUTOFILL__?.stopPicker?.(); } catch {}
 
   let lastSnapshot = [];
   let isPicking = false;
@@ -7,6 +8,8 @@
   let multiPickCount = 0;
   let overlayEl = null;
   let tooltipEl = null;
+  let pickStyleEl = null;
+  let pickerHandledDownAt = 0;
   let currentPickedInfo = null;
   let rxAborted = false;
 
@@ -1548,6 +1551,14 @@
   }
 
   function createPickerUI() {
+    if (!pickStyleEl) {
+      pickStyleEl = document.createElement('style');
+      pickStyleEl.id = '__his_autofill_pick_style__';
+      pickStyleEl.textContent =
+        '* { cursor: crosshair !important; user-select: none !important; -webkit-user-select: none !important; }';
+      (document.head || document.documentElement).appendChild(pickStyleEl);
+    }
+
     if (overlayEl) return;
 
     overlayEl = document.createElement('div');
@@ -1585,8 +1596,10 @@
   }
 
   function removePickerUI() {
+    pickStyleEl?.remove();
     overlayEl?.remove();
     tooltipEl?.remove();
+    pickStyleEl = null;
     overlayEl = null;
     tooltipEl = null;
   }
@@ -1628,29 +1641,52 @@
     e.stopImmediatePropagation();
   }
 
-  function onPickerClick(e) {
+  function armClickSwallow() {
+    const evts = ['mousedown', 'pointerup', 'mouseup', 'click', 'dblclick', 'selectstart'];
+    evts.forEach((ev) => window.addEventListener(ev, onPickerBlockEvent, true));
+    setTimeout(() => {
+      evts.forEach((ev) => window.removeEventListener(ev, onPickerBlockEvent, true));
+    }, 400);
+  }
+
+  function onPickerPointerDown(e) {
+    if (typeof e.button === 'number' && e.button !== 0) return;
     e.preventDefault();
     e.stopPropagation();
     e.stopImmediatePropagation();
 
-    const info = resolveTarget(e.target) || currentPickedInfo;
+    const now = Date.now();
+    if (now - pickerHandledDownAt < 180) return;
+
+    let rawTarget = e.target;
+    if (typeof e.clientX === 'number' && typeof e.clientY === 'number') {
+      const under = document.elementFromPoint(e.clientX, e.clientY);
+      if (under && under !== overlayEl && under !== tooltipEl) rawTarget = under;
+    }
+
+    const info = resolveTarget(rawTarget) || resolveTarget(e.target) || currentPickedInfo;
     if (!info) return;
 
+    pickerHandledDownAt = now;
+
     let selector = info.selector || generateSelector(info.targetEl, info.fieldType);
-    const parentTable = e.target?.closest?.('table');
+    const parentTable = info.targetEl?.closest?.('table') || rawTarget?.closest?.('table');
     const tableSelector = parentTable ? generateSelector(parentTable, 'table') : '';
     const highlightTarget = info.highlightEl;
+    const wasMulti = pickerMulti;
 
-    if (pickerMulti) {
+    if (wasMulti) {
       multiPickCount++;
       highlight(highlightTarget, '#10b981', `Đã chấm #${multiPickCount}`);
     } else {
       stopPicker();
+      armClickSwallow();
       highlight(highlightTarget, '#0ea5e9');
     }
+
     selector = stabilizeSelector(selector, info.targetEl);
     try {
-      chrome.runtime.sendMessage({
+      const p = chrome.runtime.sendMessage({
         type: 'HIS_PICKER_RESULT',
         data: {
           selector,
@@ -1658,9 +1694,10 @@
           label: info.label || '',
           fieldType: info.fieldType,
           currentValue: info.currentValue || '',
-          multi: pickerMulti
+          multi: wasMulti
         }
       });
+      p?.catch?.(() => {});
     } catch {}
   }
 
@@ -1670,7 +1707,8 @@
       e.stopPropagation();
       stopPicker();
       try {
-        chrome.runtime.sendMessage({ type: 'HIS_PICKER_CANCEL' });
+        const p = chrome.runtime.sendMessage({ type: 'HIS_PICKER_CANCEL' });
+        p?.catch?.(() => {});
       } catch {}
     }
   }
@@ -1678,16 +1716,21 @@
   function startPicker(opts = {}) {
     pickerMulti = Boolean(opts?.multi);
     multiPickCount = 0;
+    pickerHandledDownAt = 0;
     if (isPicking) return { ok: true };
     isPicking = true;
     createPickerUI();
     document.documentElement.style.cursor = 'crosshair';
 
-    document.addEventListener('mousemove', onPickerMouseMove, true);
-    document.addEventListener('mousedown', onPickerBlockEvent, true);
-    document.addEventListener('mouseup', onPickerBlockEvent, true);
-    document.addEventListener('click', onPickerClick, true);
-    document.addEventListener('keydown', onPickerKeyDown, true);
+    window.addEventListener('mousemove', onPickerMouseMove, true);
+    window.addEventListener('pointerdown', onPickerPointerDown, true);
+    window.addEventListener('mousedown', onPickerPointerDown, true);
+    window.addEventListener('pointerup', onPickerBlockEvent, true);
+    window.addEventListener('mouseup', onPickerBlockEvent, true);
+    window.addEventListener('click', onPickerBlockEvent, true);
+    window.addEventListener('dblclick', onPickerBlockEvent, true);
+    window.addEventListener('selectstart', onPickerBlockEvent, true);
+    window.addEventListener('keydown', onPickerKeyDown, true);
     return { ok: true };
   }
 
@@ -1699,11 +1742,15 @@
     currentPickedInfo = null;
     document.documentElement.style.cursor = '';
 
-    document.removeEventListener('mousemove', onPickerMouseMove, true);
-    document.removeEventListener('mousedown', onPickerBlockEvent, true);
-    document.removeEventListener('mouseup', onPickerBlockEvent, true);
-    document.removeEventListener('click', onPickerClick, true);
-    document.removeEventListener('keydown', onPickerKeyDown, true);
+    window.removeEventListener('mousemove', onPickerMouseMove, true);
+    window.removeEventListener('pointerdown', onPickerPointerDown, true);
+    window.removeEventListener('mousedown', onPickerPointerDown, true);
+    window.removeEventListener('pointerup', onPickerBlockEvent, true);
+    window.removeEventListener('mouseup', onPickerBlockEvent, true);
+    window.removeEventListener('click', onPickerBlockEvent, true);
+    window.removeEventListener('dblclick', onPickerBlockEvent, true);
+    window.removeEventListener('selectstart', onPickerBlockEvent, true);
+    window.removeEventListener('keydown', onPickerKeyDown, true);
     removePickerUI();
     return { ok: true };
   }
@@ -2936,7 +2983,7 @@
   }
 
   window.__HIS_AUTOFILL__ = {
-    version: 12,
+    version: 13,
     autoDetectHisFields,
     showToast,
     setFloatingRunning,

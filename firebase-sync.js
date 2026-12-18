@@ -195,7 +195,7 @@
       role: user.role === 'admin' ? 'admin' : 'user',
       canEdit: user.role === 'admin' ? true : Boolean(user.canEdit),
       active: user.active !== false,
-      workspace: sanitizeWorkspace(user.workspace || prev.workspace || `u_${toShortUsername(username || uid)}`),
+      workspace: sanitizeWorkspace(user.workspace || prev.workspace || toShortUsername(username || uid)),
       idToken: tokens?.idToken || prev.idToken || '',
       refreshToken: tokens?.refreshToken || prev.refreshToken || '',
       expiresAt: tokens?.expiresAt || prev.expiresAt || 0,
@@ -384,7 +384,7 @@
       role: userObj.role === 'admin' ? 'admin' : 'user',
       canEdit: userObj.role === 'admin' ? true : Boolean(userObj.canEdit),
       active: userObj.active !== false,
-      workspace: sanitizeWorkspace(userObj.workspace || `u_${toShortUsername(username)}_${uid.slice(0, 6)}`),
+      workspace: sanitizeWorkspace(userObj.workspace || toShortUsername(username)),
       createdAt: userObj.createdAt || Date.now(),
       updatedAt: Date.now()
     };
@@ -466,7 +466,81 @@
     if (!res.ok) throw new Error(`Firebase PUT lỗi (${res.status})`);
     return body._meta;
   }
+  async function deleteWorkspace(workspace, cfg, explicitToken = '') {
+    const ws = sanitizeWorkspace(workspace);
+    if (!ws) return;
+    const res = await authedFetch(buildEndpoint({ ...cfg, workspace: ws }), { method: 'DELETE' }, cfg, explicitToken);
+    if (!res.ok) throw new Error(`Firebase DELETE lỗi (${res.status})`);
+  }
+  async function deleteWorkspace(workspace, cfg, explicitToken = '') {
+    const ws = sanitizeWorkspace(workspace);
+    if (!ws) return;
+    const res = await authedFetch(buildEndpoint({ ...cfg, workspace: ws }), { method: 'DELETE' }, cfg, explicitToken);
+    if (!res.ok) throw new Error(`Firebase DELETE lỗi (${res.status})`);
+  }
 
+  // Đọc nhanh danh sách kịch bản trong kho riêng của 1 người dùng
+  async function fetchUserCombos(targetUser, cfg) {
+    const base = normalizeDbUrl(cfg?.dbUrl);
+    const ws = sanitizeWorkspace(targetUser?.workspace || toShortUsername(targetUser?.username || targetUser?.uid));
+    if (!base || !ws) return [];
+    const res = await authedFetch(`${base}/his_autofill/${ws}/combos.json`, { method: 'GET', cache: 'no-store' }, cfg);
+    if (!res.ok) return [];
+    const json = await res.json().catch(() => null);
+    return toArray(json);
+  }
+
+  // Thu hồi kịch bản đã cấp & tự dọn các bước con (sh_*) không còn kịch bản nào dùng
+  async function revokeCombosFromUser(targetUser, comboIds = [], cfg) {
+    const targetCfg = {
+      dbUrl: cfg?.dbUrl || DEFAULT_DB_URL,
+      apiKey: cfg?.apiKey || DEFAULT_API_KEY,
+      workspace: targetUser.workspace || toShortUsername(targetUser.username || targetUser.uid)
+    };
+
+    const existing = await pull(targetCfg);
+    if (!existing) return { ok: true, count: 0 };
+
+    const removeIds = new Set();
+    comboIds.forEach((id) => {
+      const clean = String(id || '').trim();
+      if (!clean) return;
+      removeIds.add(clean);
+      removeIds.add(clean.startsWith('sh_') ? clean : `sh_${clean}`);
+    });
+
+    const removedCombos = (existing.combos || []).filter((c) => removeIds.has(c.id));
+    if (!removedCombos.length) return { ok: true, count: 0 };
+
+    const remainingCombos = (existing.combos || []).filter((c) => !removeIds.has(c.id));
+
+    const usedFormIds = new Set(remainingCombos.map((c) => c.formId).filter(Boolean));
+    const usedIcdIds = new Set(remainingCombos.map((c) => c.icdId).filter(Boolean));
+    const usedSvcIds = new Set(remainingCombos.map((c) => c.svcId).filter(Boolean));
+    const usedRxIds = new Set(remainingCombos.map((c) => c.rxId).filter(Boolean));
+
+    const revokedFormIds = new Set(removedCombos.map((c) => c.formId).filter((id) => id && id.startsWith('sh_')));
+    const revokedIcdIds = new Set(removedCombos.map((c) => c.icdId).filter((id) => id && id.startsWith('sh_')));
+    const revokedSvcIds = new Set(removedCombos.map((c) => c.svcId).filter((id) => id && id.startsWith('sh_')));
+    const revokedRxIds = new Set(removedCombos.map((c) => c.rxId).filter((id) => id && id.startsWith('sh_')));
+
+    const next = {
+      combos: remainingCombos,
+      templates: (existing.templates || []).filter((t) => !(revokedFormIds.has(t.id) && !usedFormIds.has(t.id))),
+      icdTemplates: (existing.icdTemplates || []).filter((x) => !(revokedIcdIds.has(x.id) && !usedIcdIds.has(x.id))),
+      svcTemplates: (existing.svcTemplates || []).filter((s) => !(revokedSvcIds.has(s.id) && !usedSvcIds.has(s.id))),
+      rxTemplates: (existing.rxTemplates || []).filter((r) => !(revokedRxIds.has(r.id) && !usedRxIds.has(r.id))),
+      uiPrefs: existing.uiPrefs || { comboView: 'list', floatingBar: false, fillMode: 'skip', overwriteIcdPhu: false },
+      catalog: {
+        drugs: [...(existing.catalog?.drugs || [])],
+        icds: [...(existing.catalog?.icds || [])],
+        services: [...(existing.catalog?.services || [])]
+      }
+    };
+
+    await push(next, targetCfg);
+    return { ok: true, count: removedCombos.length };
+  }
   function upsertById(list, item) {
     const idx = list.findIndex((x) => x.id === item.id);
     if (idx >= 0) list[idx] = item;
@@ -477,7 +551,7 @@
     const targetCfg = {
       dbUrl: cfg?.dbUrl || DEFAULT_DB_URL,
       apiKey: cfg?.apiKey || DEFAULT_API_KEY,
-      workspace: targetUser.workspace || `u_${toShortUsername(targetUser.username || targetUser.uid)}`
+      workspace: targetUser.workspace || toShortUsername(targetUser.username || targetUser.uid)
     };
 
     const existing = (await pull(targetCfg)) || {
@@ -687,8 +761,11 @@
     pullGlobalMap,
     pushGlobalMap,
     distributeCombosToUser,
+    fetchUserCombos,
+    revokeCombosFromUser,
     pull,
     push,
+	deleteWorkspace,
     subscribe,
     unsubscribe,
     normalizePayload

@@ -120,13 +120,13 @@ async function ensureContentScript(tabId) {
   try {
     checkRes = await chrome.scripting.executeScript({
       target,
-      func: () => window.__HIS_AUTOFILL__?.version === 12
+      func: () => window.__HIS_AUTOFILL__?.version === 13
     });
   } catch {
     target = { tabId, allFrames: false };
     checkRes = await chrome.scripting.executeScript({
       target,
-      func: () => window.__HIS_AUTOFILL__?.version === 12
+      func: () => window.__HIS_AUTOFILL__?.version === 13
     });
   }
 
