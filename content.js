@@ -1,6 +1,9 @@
 (() => {
-  if (window.__HIS_AUTOFILL__?.version === 13) return;
+  if (window.__HIS_AUTOFILL__?.version === 20) return;
+  try { window.__HIS_AUTOFILL__?.destroy?.(); } catch {}
   try { window.__HIS_AUTOFILL__?.stopPicker?.(); } catch {}
+  document.querySelectorAll('#__his_autofill_float_host__').forEach((n) => n.remove());
+  const cleanupTasks = [];
 
   let lastSnapshot = [];
   let isPicking = false;
@@ -415,77 +418,243 @@
     return Boolean(el.value && el.value.trim() !== '');
   }
 
-  function waitForTableDropdownOption(keyword, timeoutMs = 4500) {
-    const target = normalize(keyword);
-    const IGNORE_PATTERNS = [
-      'đang tìm kiếm',
-      'searching',
-      'loading',
-      'không tìm thấy',
-      'no results',
-      'nhập ít nhất'
-    ];
+  function stripBrackets(str) {
+    return normViText(str)
+      .replace(/[()[\]]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
 
-    const findMatch = () => {
-      const rawItems = Array.from(
-        document.querySelectorAll(
-          '.select2-container--open .select2-results__option, #select2-drop .select2-result-selectable, #select2-drop .select2-result-label, .select2-results tbody tr'
-        )
-      );
+  function parseSelect2Keyword(rawValue) {
+    const raw = String(rawValue || '').trim();
+    let code = '';
+    let name = '';
 
-      const validItems = rawItems.filter((item) => {
-        if (item.closest('thead') || item.querySelector('th')) return false;
-        if (item.getAttribute('aria-disabled') === 'true') return false;
-        if (item.classList.contains('loading-results') || item.classList.contains('select2-results__message')) {
-          return false;
-        }
-        const txt = normalize(item.textContent);
-        if (!txt) return false;
-        if (IGNORE_PATTERNS.some((p) => txt.includes(p))) return false;
-        return true;
-      });
+    const mParen = raw.match(/^[\(\[]\s*([^)\]]+?)\s*[\)\]]\s*(.+)$/);
+    const mTrailParen = !mParen ? raw.match(/^(.+?)\s*[\(\[]\s*([^)\]]+?)\s*[\)\]]$/) : null;
+    if (mParen) {
+      code = mParen[1].trim();
+      name = mParen[2].trim();
+    } else if (mTrailParen) {
+      name = mTrailParen[1].trim();
+      code = mTrailParen[2].trim();
+    } else {
+      const mDash = raw.match(/^([\w./-]{1,24})\s+[-–—]\s+(.+)$/);
+      if (mDash) {
+        code = mDash[1].trim();
+        name = mDash[2].trim();
+      }
+    }
 
-      if (!validItems.length) return null;
-
-      const exactCell = validItems.find((item) =>
-        Array.from(item.querySelectorAll('td, span, div, b, strong')).some(
-          (cell) => normalize(cell.textContent) === target
-        )
-      );
-      if (exactCell) return exactCell;
-
-      return (
-        validItems.find((item) => normalize(item.textContent) === target) ||
-        validItems.find((item) => normalize(item.textContent).startsWith(`${target} `)) ||
-        validItems.find((item) => normalize(item.textContent).startsWith(target)) ||
-        validItems.find((item) => normalize(item.textContent).includes(target)) ||
-        null
-      );
+    const searchQueries = [];
+    const addQ = (q) => {
+      const s = String(q || '').trim();
+      if (s && !searchQueries.some((x) => normalize(x) === normalize(s))) searchQueries.push(s);
     };
 
-    return new Promise((resolve) => {
-      const immediate = findMatch();
-      if (immediate) return resolve(immediate);
+    if (code && name) {
+      const isUniqueCode = /[a-zA-Z.]/.test(code) && code.length >= 3;
+      if (isUniqueCode) {
+        addQ(code);
+        addQ(name);
+      } else {
+        addQ(name);
+        addQ(code);
+      }
+    } else {
+      addQ(raw);
+    }
 
-      const observer = new MutationObserver(() => {
-        const match = findMatch();
-        if (match) {
-          cleanup();
-          resolve(match);
-        }
-      });
+    return {
+      raw,
+      code,
+      name,
+      rawNorm: normalize(raw),
+      codeNorm: normalize(code),
+      nameNorm: normalize(name),
+      rawPlain: stripBrackets(raw),
+      namePlain: stripBrackets(name),
+      searchQueries
+    };
+  }
 
-      const timer = setTimeout(() => {
-        cleanup();
-        resolve(null);
-      }, timeoutMs);
+  function isSelect2Open(container) {
+    if (!container) return false;
+    if (container.classList.contains('select2-container--open') || container.classList.contains('select2-dropdown-open')) {
+      return true;
+    }
+    const v3Drop = document.getElementById('select2-drop');
+    if (v3Drop && isVisible(v3Drop)) return true;
+    return Boolean(document.querySelector('.select2-container--open .select2-results__options'));
+  }
 
-      function cleanup() {
-        observer.disconnect();
-        clearTimeout(timer);
+  function closeSelect2Dropdown(container, searchInput = null) {
+    if (searchInput && isVisible(searchInput)) {
+      setNativeValue(searchInput, '', { blur: false });
+      searchInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', keyCode: 27, which: 27, bubbles: true }));
+    }
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', keyCode: 27, which: 27, bubbles: true }));
+
+    const mask = document.getElementById('select2-drop-mask');
+    if (mask && isVisible(mask)) {
+      mask.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+      mask.click();
+    }
+
+    if (isSelect2Open(container)) {
+      const trigger = container?.querySelector('.select2-selection, .select2-choice');
+      if (trigger) {
+        trigger.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+      }
+      document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+    }
+  }
+
+  function scanSelect2Dropdown(parsed) {
+    const LOADING_PATTERNS = ['đang tìm kiếm', 'searching', 'loading'];
+    const EMPTY_PATTERNS = ['không có kết quả', 'không tìm thấy', 'no results', 'nhập ít nhất'];
+
+    const rawItems = Array.from(
+      document.querySelectorAll(
+        '.select2-container--open .select2-results__option, #select2-drop .select2-result-selectable, #select2-drop .select2-result-label, .select2-results tbody tr'
+      )
+    ).filter((el) => isVisible(el));
+
+    let isLoading = false;
+    let hasEmptyMsg = false;
+    const validItems = [];
+
+    for (const item of rawItems) {
+      if (item.closest('thead') || item.querySelector('th')) continue;
+      const txt = normalize(item.textContent);
+      if (!txt) continue;
+
+      if (item.classList.contains('loading-results') || LOADING_PATTERNS.some((p) => txt.includes(p))) {
+        isLoading = true;
+        continue;
+      }
+      if (
+        item.classList.contains('select2-results__message') ||
+        item.classList.contains('select2-no-results') ||
+        EMPTY_PATTERNS.some((p) => txt.includes(p))
+      ) {
+        hasEmptyMsg = true;
+        continue;
+      }
+      if (item.getAttribute('aria-disabled') === 'true') continue;
+      validItems.push(item);
+    }
+
+    let match = null;
+    if (validItems.length > 0) {
+      const getCells = (item) =>
+        Array.from(item.querySelectorAll('td, span, div, b, strong'))
+          .map((c) => normalize(c.textContent))
+          .filter(Boolean);
+
+      // 1. Khớp đồng thời cả Mã + Tên (VD: dòng bảng "2 | Bệnh án ngoại trú" hoặc "(2) Bệnh án ngoại trú")
+      if (parsed.codeNorm && parsed.nameNorm) {
+        match =
+          validItems.find((item) => {
+            const cells = getCells(item);
+            const txt = normalize(item.textContent);
+            const codePlain = stripBrackets(parsed.code);
+            const txtPlain = stripBrackets(txt);
+            const hasCode =
+              cells.includes(parsed.codeNorm) ||
+              txtPlain.startsWith(`${codePlain} `) ||
+              txtPlain.endsWith(` ${codePlain}`) ||
+              txtPlain.includes(` ${codePlain} `);
+            const hasName = cells.includes(parsed.nameNorm) || txt.includes(parsed.nameNorm) || stripBrackets(txt).includes(parsed.namePlain);
+            return hasCode && hasName;
+          }) || null;
       }
 
+      // 2. Khớp chính xác nguyên chuỗi trong từng ô con (giữ nguyên độ chuẩn cho mã ICD, mã thuốc, kho)
+      if (!match) {
+        match = validItems.find((item) => getCells(item).includes(parsed.rawNorm)) || null;
+      }
+
+      // 3. Khớp chính xác Tên sau khi bỏ tiền tố "(Mã)"
+      if (!match && parsed.nameNorm) {
+        match =
+          validItems.find((item) => getCells(item).includes(parsed.nameNorm)) ||
+          validItems.find((item) => normalize(item.textContent) === parsed.nameNorm) ||
+          null;
+      }
+
+      // 4. Khớp nguyên dòng (có và không có ngoặc)
+      if (!match) {
+        match =
+          validItems.find((item) => normalize(item.textContent) === parsed.rawNorm) ||
+          validItems.find((item) => stripBrackets(item.textContent) === parsed.rawPlain) ||
+          validItems.find((item) => normalize(item.textContent).startsWith(`${parsed.rawNorm} `)) ||
+          validItems.find((item) => normalize(item.textContent).startsWith(parsed.rawNorm)) ||
+          validItems.find((item) => normalize(item.textContent).includes(parsed.rawNorm)) ||
+          null;
+      }
+
+      // 5. Khớp mềm theo Tên hoặc Mã (không phân biệt ngoặc / dấu)
+      if (!match && parsed.nameNorm) {
+        match =
+          validItems.find((item) => normalize(item.textContent).includes(parsed.nameNorm)) ||
+          (parsed.namePlain.length >= 4
+            ? validItems.find((item) => stripBrackets(item.textContent).includes(parsed.namePlain))
+            : null) ||
+          null;
+      }
+      if (!match && parsed.codeNorm) {
+        match = validItems.find((item) => getCells(item).includes(parsed.codeNorm)) || null;
+      }
+    }
+
+    return { match, validCount: validItems.length, isLoading, hasEmptyMsg };
+  }
+
+  function waitForTableDropdownOption(
+    keywordOrParsed,
+    { timeoutMs = 4500, stopOnLoadedNoMatch = false, stopOnEmptyResult = false, minEmptyWaitMs = 320 } = {}
+  ) {
+    const parsed = typeof keywordOrParsed === 'string' ? parseSelect2Keyword(keywordOrParsed) : keywordOrParsed;
+    const startedAt = Date.now();
+
+    return new Promise((resolve) => {
+      let done = false;
+      let timer = null;
+      let poll = null;
+      let observer = null;
+
+      function finish(val) {
+        if (done) return;
+        done = true;
+        observer?.disconnect();
+        if (timer) clearTimeout(timer);
+        if (poll) clearInterval(poll);
+        resolve(val);
+      }
+
+      function check() {
+        const res = scanSelect2Dropdown(parsed);
+        if (res.match) return finish(res.match);
+
+        const elapsed = Date.now() - startedAt;
+        if (stopOnLoadedNoMatch && !res.isLoading) {
+          if (res.hasEmptyMsg || (res.validCount > 0 && elapsed >= 140)) {
+            return finish(null);
+          }
+        }
+        if (stopOnEmptyResult && !res.isLoading && res.hasEmptyMsg && elapsed >= minEmptyWaitMs) {
+          return finish(null);
+        }
+      }
+
+      check();
+      if (done) return;
+
+      observer = new MutationObserver(check);
       observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+      poll = setInterval(check, 120);
+      timer = setTimeout(() => finish(null), timeoutMs);
     });
   }
 
@@ -501,7 +670,7 @@
         guard++;
         await sleep(45);
       }
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      closeSelect2Dropdown(container);
       await sleep(80);
     } else {
       const clearBtn = container.querySelector('.select2-selection__clear, .select2-search-choice-close');
@@ -513,53 +682,90 @@
     }
   }
 
+  function pickMatchedDropdownNode(matched, { isMultiple = false, container = null, searchInput = null } = {}) {
+    const clickable = matched.closest('.select2-results__option, .select2-result-selectable') || matched;
+    if (isMultiple && clickable.getAttribute('aria-selected') === 'true') {
+      closeSelect2Dropdown(container, searchInput);
+      return true;
+    }
+    clickable.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+    clickable.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true }));
+    clickable.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    return true;
+  }
+
   async function selectOneSelect2Item(container, keyword, { isMultiple = false } = {}) {
+    const parsed = parseSelect2Keyword(keyword);
     const trigger =
       container.querySelector('.select2-selection') ||
       container.querySelector('.select2-choice') ||
       container;
 
-    if (!container.classList.contains('select2-container--open')) {
+    // 1. Mở dropdown (tự động xử lý cả loại mở bằng mousedown lẫn loại mở bằng click)
+    if (!isSelect2Open(container)) {
       trigger.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
-      if (isMultiple) {
+      await sleep(90);
+      if (!isSelect2Open(container)) {
         trigger.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true }));
         trigger.click();
+        await sleep(110);
       }
-      await sleep(110);
+      if (!isSelect2Open(container)) {
+        const arrow = container.querySelector('.select2-selection__arrow, .select2-arrow');
+        if (arrow) {
+          arrow.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+          arrow.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true }));
+          arrow.click();
+          await sleep(110);
+        }
+      }
     }
 
-    const searchInput = isMultiple
+    const rawSearchInput = isMultiple
       ? container.querySelector('.select2-search__field, .select2-input') ||
         document.querySelector('.select2-container--open .select2-search__field')
       : document.querySelector('.select2-container--open .select2-search__field') ||
         container.querySelector('.select2-search__field') ||
         document.querySelector('#select2-drop .select2-input');
+    const searchInput = rawSearchInput && isVisible(rawSearchInput) ? rawSearchInput : null;
 
+    // 2. Ưu tiên tìm và bấm chọn trực tiếp từ danh sách vừa xổ ra (không cần gõ tìm kiếm)
+    const initialMatch = isMultiple && searchInput
+      ? scanSelect2Dropdown(parsed).match
+      : await waitForTableDropdownOption(parsed, {
+          timeoutMs: searchInput ? 850 : 3500,
+          stopOnLoadedNoMatch: Boolean(searchInput)
+        });
+
+    if (initialMatch) {
+      return pickMatchedDropdownNode(initialMatch, { isMultiple, container, searchInput });
+    }
+
+    // 3. Nếu danh sách dài cần lọc AJAX -> gõ lần lượt từng từ khóa đã tách sạch ngoặc "(Mã)"
     if (searchInput) {
-      searchInput.focus();
-      setNativeValue(searchInput, '', { blur: false });
-      setNativeValue(searchInput, keyword, { blur: false });
-      searchInput.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: 'a' }));
-      await sleep(120);
-    }
+      for (const query of parsed.searchQueries) {
+        if (!isSelect2Open(container)) {
+          trigger.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+          await sleep(90);
+        }
+        searchInput.focus();
+        setNativeValue(searchInput, '', { blur: false });
+        setNativeValue(searchInput, query, { blur: false });
+        searchInput.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: 'a' }));
+        await sleep(160);
 
-    const matched = await waitForTableDropdownOption(keyword, 4500);
-    if (matched) {
-      const clickable = matched.closest('.select2-results__option, .select2-result-selectable') || matched;
-      if (isMultiple && clickable.getAttribute('aria-selected') === 'true') {
-        if (searchInput) setNativeValue(searchInput, '', { blur: false });
-        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-        return true;
+        const matched = await waitForTableDropdownOption(parsed, {
+          timeoutMs: 3800,
+          stopOnEmptyResult: true,
+          minEmptyWaitMs: 350
+        });
+        if (matched) {
+          return pickMatchedDropdownNode(matched, { isMultiple, container, searchInput });
+        }
       }
-
-      clickable.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
-      clickable.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true }));
-      clickable.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-      return true;
     }
 
-    if (searchInput) setNativeValue(searchInput, '', { blur: false });
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    closeSelect2Dropdown(container, searchInput);
     return false;
   }
 
@@ -578,24 +784,54 @@
 
     let anyOk = false;
     for (const kw of keywords) {
-      const ok = await selectOneSelect2Item(container, kw, { isMultiple });
+      let ok = await selectOneSelect2Item(container, kw, { isMultiple });
+
+      // Dự phòng cho Select2 bọc <select> tĩnh có sẵn <option> trong DOM
+      if (!ok && !isMultiple) {
+        const origin = el.tagName === 'SELECT' ? el : getSelect2Origin(container);
+        if (origin?.tagName === 'SELECT' && origin.options?.length > 1) {
+          ok = fillStandardSelect(origin, kw);
+        }
+      }
+
       if (ok) anyOk = true;
       if (isMultiple) await sleep(180);
     }
 
-    if (isMultiple) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    if (isMultiple) closeSelect2Dropdown(container);
     if (anyOk) highlight(container);
     return anyOk;
   }
 
   function fillStandardSelect(el, val) {
-    const target = normalize(val);
-    const matched = Array.from(el.options).find(
-      (opt) =>
-        normalize(opt.value) === target ||
-        normalize(opt.text) === target ||
-        normalize(opt.text).includes(target)
-    );
+    const parsed = parseSelect2Keyword(val);
+    const opts = Array.from(el.options || []);
+    const codePlain = stripBrackets(parsed.code);
+    const matched =
+      opts.find((opt) => normalize(opt.value) === parsed.rawNorm || normalize(opt.text) === parsed.rawNorm) ||
+      (parsed.codeNorm && parsed.nameNorm
+        ? opts.find((opt) => {
+            const txt = normalize(opt.text);
+            const plain = stripBrackets(txt);
+            const hasCode =
+              normalize(opt.value) === parsed.codeNorm ||
+              txt.includes(parsed.codeNorm) ||
+              plain.startsWith(`${codePlain} `) ||
+              plain.endsWith(` ${codePlain}`);
+            const hasName = txt.includes(parsed.nameNorm) || plain.includes(parsed.namePlain);
+            return hasCode && hasName;
+          })
+        : null) ||
+      (parsed.nameNorm
+        ? opts.find(
+            (opt) =>
+              normalize(opt.text) === parsed.nameNorm ||
+              normalize(opt.text).includes(parsed.nameNorm) ||
+              stripBrackets(opt.text).includes(parsed.namePlain)
+          )
+        : null) ||
+      opts.find((opt) => normalize(opt.text).includes(parsed.rawNorm) || stripBrackets(opt.text) === parsed.rawPlain);
+
     if (!matched) return false;
     setNativeValue(el, matched.value);
     highlight(el);
@@ -894,24 +1130,53 @@
     return { matchedFrame: true, drugs, loiDan, defaultKho: fallbackKho };
   }
 
-  async function selectHisDropdown(selector, keyword, { skipIfMatched = false } = {}) {
-    if (!selector || !keyword) return true;
-    const el = document.querySelector(selector);
+  function isDropdownTextMatched(currentText, keyword) {
+    const cur = normalize(currentText);
+    if (!cur) return false;
+    const parsed = parseSelect2Keyword(keyword);
+    const curPlain = stripBrackets(cur);
+    if (parsed.codeNorm && parsed.nameNorm) {
+      const codePlain = stripBrackets(parsed.code);
+      const hasCode =
+        cur.includes(parsed.codeNorm) ||
+        curPlain.startsWith(`${codePlain} `) ||
+        curPlain.endsWith(` ${codePlain}`) ||
+        curPlain.includes(` ${codePlain} `);
+      const hasName = cur.includes(parsed.nameNorm) || curPlain.includes(parsed.namePlain);
+      if (hasCode && hasName) return true;
+    }
+    return cur === parsed.rawNorm || curPlain === parsed.rawPlain || cur.includes(parsed.rawNorm);
+  }
+
+  async function selectHisDropdown(selectorOrEl, keyword, { skipIfMatched = false } = {}) {
+    if (!selectorOrEl || !keyword) return true;
+    const el = typeof selectorOrEl === 'string' ? document.querySelector(selectorOrEl) : selectorOrEl;
     if (!el) return false;
 
     const container = getSelect2Container(el);
     if (container) {
-      const currentText = normalize(getSelect2Text(container));
-      const target = normalize(keyword);
-      if (skipIfMatched && currentText && currentText.includes(target)) return true;
+      const currentText = getSelect2Text(container);
+      if (skipIfMatched && isDropdownTextMatched(currentText, keyword)) return true;
 
       await clearSelect2Selection(container, false);
-      const ok = await selectOneSelect2Item(container, keyword, { isMultiple: false });
+      let ok = await selectOneSelect2Item(container, keyword, { isMultiple: false });
+
+      if (!ok) {
+        const origin = el.tagName === 'SELECT' ? el : getSelect2Origin(container);
+        if (origin?.tagName === 'SELECT' && origin.options?.length > 0) {
+          ok = fillStandardSelect(origin, keyword);
+        }
+      }
+
       if (ok) highlight(container);
       return ok;
     }
 
-    if (el.tagName === 'SELECT') return fillStandardSelect(el, keyword);
+    if (el.tagName === 'SELECT') {
+      const curText = el.options?.[el.selectedIndex]?.text || '';
+      if (skipIfMatched && isDropdownTextMatched(curText, keyword)) return true;
+      return fillStandardSelect(el, keyword);
+    }
     setNativeValue(el, keyword);
     highlight(el);
     return true;
@@ -1151,21 +1416,150 @@
     return { matchedFrame: true, services };
   }
 
-  async function waitForServiceCleared(dichVuSelector, timeoutMs = 3500) {
+  function findServiceRoomElement(map = {}) {
+    if (map.noiThucHien) {
+      const direct = safeFindEl(map.noiThucHien);
+      if (direct) return direct;
+    }
+    const dvEl = safeFindEl(map.dichVu);
+    if (!dvEl) return null;
+    const dvVisual = findVisualElement(dvEl);
+    if (!dvVisual || !isVisible(dvVisual)) return null;
+
+    const dvRect = dvVisual.getBoundingClientRect();
+    const dtEl = safeFindEl(map.doiTuong);
+    const excludeOrigins = new Set([unwrapSelect2Origin(dvEl), dtEl ? unwrapSelect2Origin(dtEl) : null].filter(Boolean));
+
+    const rowSelects = Array.from(document.querySelectorAll('select, .select2-container'))
+      .map((node) => {
+        const origin = unwrapSelect2Origin(node);
+        const visual = findVisualElement(origin);
+        return { origin, visual };
+      })
+      .filter(({ origin, visual }, idx, arr) => {
+        if (!origin || !visual || excludeOrigins.has(origin) || !isVisible(visual)) return false;
+        if (arr.findIndex((x) => x.origin === origin) !== idx) return false;
+        const r = visual.getBoundingClientRect();
+        return Math.abs(r.top - dvRect.top) <= 55 && r.left > dvRect.right - 10;
+      })
+      .sort((a, b) => a.visual.getBoundingClientRect().left - b.visual.getBoundingClientRect().left);
+
+    return rowSelects[0]?.origin || null;
+  }
+
+  function findServiceTimeInput(map = {}, noiEl = null) {
+    const dvEl = safeFindEl(map.dichVu);
+    if (!dvEl) return null;
+    const dvVisual = findVisualElement(dvEl);
+    if (!dvVisual || !isVisible(dvVisual)) return null;
+    const dvRect = dvVisual.getBoundingClientRect();
+
+    const chiTietEl = safeFindEl(map.chiTiet);
+    const soLuongEl = safeFindEl(map.soLuong);
+    const noiVisual = noiEl ? findVisualElement(noiEl) : null;
+    const noiRight = noiVisual && isVisible(noiVisual) ? noiVisual.getBoundingClientRect().right : dvRect.right;
+
+    const inputs = Array.from(document.querySelectorAll('input')).filter((el) => {
+      if (el.disabled || el.readOnly) return false;
+      if (['hidden', 'button', 'submit', 'reset', 'checkbox', 'radio', 'file', 'image'].includes((el.type || '').toLowerCase())) {
+        return false;
+      }
+      if (el.classList.contains('select2-search__field') || el.classList.contains('select2-input')) return false;
+      if (el === chiTietEl || el === soLuongEl || el === dvEl) return false;
+      if (!isVisible(el)) return false;
+      const r = el.getBoundingClientRect();
+      return Math.abs(r.top - dvRect.top) <= 58 && r.left >= dvRect.right - 10;
+    });
+
+    if (!inputs.length) return null;
+
+    const byTimeAttr = inputs.find((el) => {
+      const meta = normViText(`${el.id || ''} ${el.name || ''} ${el.className || ''} ${el.placeholder || ''}`);
+      return (
+        el.required ||
+        el.hasAttribute('required') ||
+        /(thoi.?gian|ngay|date|time|tg.?thuc.?hien|calendar)/i.test(meta)
+      );
+    });
+    if (byTimeAttr) return byTimeAttr;
+
+    const rightOfRoom = inputs
+      .filter((el) => el.getBoundingClientRect().left >= noiRight - 10)
+      .sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left);
+    return rightOfRoom[0] || inputs[inputs.length - 1] || null;
+  }
+
+  function formatNowHisDateTime() {
+    const d = new Date();
+    const p2 = (n) => String(n).padStart(2, '0');
+    return `${p2(d.getHours())}:${p2(d.getMinutes())} ${p2(d.getDate())}/${p2(d.getMonth() + 1)}/${d.getFullYear()}`;
+  }
+
+  async function ensureServiceTimeFilled(map = {}, noiEl = null) {
+    const timeEl = findServiceTimeInput(map, noiEl);
+    if (!timeEl) return false;
+
+    if (!(timeEl.value || '').trim()) {
+      timeEl.scrollIntoView({ block: 'nearest' });
+      timeEl.focus();
+      timeEl.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+      timeEl.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true }));
+      timeEl.click();
+      await sleep(180);
+
+      if (!(timeEl.value || '').trim()) {
+        setNativeValue(timeEl, formatNowHisDateTime(), { blur: false });
+        await sleep(80);
+      }
+
+      // Đóng bảng lịch nếu đang mở để không che/nuốt cú bấm nút Chọn
+      timeEl.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', keyCode: 27, which: 27, bubbles: true }));
+      timeEl.dispatchEvent(new Event('change', { bubbles: true }));
+      timeEl.blur();
+      document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+      await sleep(120);
+
+      if (!(timeEl.value || '').trim()) {
+        setNativeValue(timeEl, formatNowHisDateTime(), { blur: true });
+      }
+    }
+
+    return Boolean((timeEl.value || '').trim());
+  }
+
+  async function waitForServiceRoomReady(noiEl, timeoutMs = 1400) {
+    if (!noiEl) return;
+    const container = getSelect2Container(noiEl);
+    const origin = noiEl.tagName === 'SELECT' ? noiEl : getSelect2Origin(container);
+    const start = Date.now();
+    while (Date.now() - start < timeoutMs) {
+      if (rxAborted) return;
+      const curText = container ? getSelect2Text(container) : origin?.options?.[origin.selectedIndex]?.text || '';
+      const optCount = origin?.tagName === 'SELECT' ? origin.options?.length || 0 : 0;
+      if (curText.trim() || optCount > 1) {
+        await sleep(160);
+        return;
+      }
+      await sleep(120);
+    }
+  }
+
+  async function waitForServiceCleared(dichVuSelector, timeoutMs = 2800) {
     const el = document.querySelector(dichVuSelector);
-    if (!el) return;
+    if (!el) return false;
     const container = getSelect2Container(el);
     const start = Date.now();
 
     while (Date.now() - start < timeoutMs) {
-      if (rxAborted) return;
+      if (rxAborted) return false;
       const txt = container ? normalize(getSelect2Text(container)) : normalize(el.value);
       if (!txt || txt === 'dịch vụ' || txt === 'chọn dịch vụ') {
         await sleep(220);
-        return;
+        return true;
       }
       await sleep(140);
     }
+    return false;
   }
 
   function isDuplicateService(svc, existingServices = []) {
@@ -1223,9 +1617,14 @@
         failed.push(`DV #${i + 1}: không tìm thấy "${s.tenDichVu || s.dichVu}"`);
         continue;
       }
-      await sleep(340);
+      await sleep(320);
 
       if (rxAborted) break;
+
+      const noiEl = findServiceRoomElement(map);
+      if (s.noiThucHien && noiEl) {
+        await waitForServiceRoomReady(noiEl, 1400);
+      }
 
       if (s.chiTiet && map.chiTiet) {
         await fillQuickInput(map.chiTiet, s.chiTiet);
@@ -1240,23 +1639,57 @@
         }
       }
 
-      if (s.noiThucHien && map.noiThucHien) {
-        await selectHisDropdown(map.noiThucHien, s.noiThucHien, { skipIfMatched: true });
-        await sleep(160);
+      if (s.noiThucHien && noiEl) {
+        await selectHisDropdown(noiEl, s.noiThucHien, { skipIfMatched: true });
+        await sleep(220);
+
+        // Chống trường hợp AJAX HIS nạp trễ ghi đè lại phòng mặc định (VD: RHM M01)
+        const noiContainer = getSelect2Container(noiEl);
+        const curNoiText = noiContainer
+          ? getSelect2Text(noiContainer)
+          : noiEl.options?.[noiEl.selectedIndex]?.text || '';
+        if (!isDropdownTextMatched(curNoiText, s.noiThucHien)) {
+          await selectHisDropdown(noiEl, s.noiThucHien, { skipIfMatched: false });
+          await sleep(200);
+        }
       }
 
       if (rxAborted) break;
 
+      // Tự động kích hoạt & điền ô Thời gian thực hiện (bắt buộc trên HIS) trước khi bấm Chọn
+      await ensureServiceTimeFilled(map, noiEl);
+
+      const prevCount = captureServices({ map, silent: true })?.services?.length || 0;
       const btnChon = document.querySelector(map.btnChon);
       if (!btnChon) {
         failed.push(`DV #${i + 1}: mất nút Chọn`);
         continue;
       }
-      btnChon.click();
-      highlight(btnChon, '#2563eb');
-      success++;
 
-      await waitForServiceCleared(map.dichVu, 3500);
+      btnChon.scrollIntoView({ block: 'nearest' });
+      btnChon.focus();
+      btnChon.click();
+
+      let cleared = await waitForServiceCleared(map.dichVu, 2400);
+      if (!cleared && !rxAborted) {
+        const afterCount1 = captureServices({ map, silent: true })?.services?.length || 0;
+        if (afterCount1 > prevCount) {
+          cleared = true;
+        } else {
+          // Thử kích hoạt lại Thời gian thực hiện + bấm Chọn thêm 1 lần nếu bảng lịch vừa nuốt cú click
+          await ensureServiceTimeFilled(map, noiEl);
+          document.querySelector(map.btnChon)?.click();
+          cleared = await waitForServiceCleared(map.dichVu, 2200);
+        }
+      }
+
+      const afterCount = captureServices({ map, silent: true })?.services?.length || 0;
+      if (cleared || afterCount > prevCount) {
+        highlight(btnChon, '#2563eb');
+        success++;
+      } else {
+        failed.push(`DV #${i + 1}: nút Chọn chưa đẩy được (kiểm tra Nơi/Thời gian thực hiện)`);
+      }
     }
 
     return { matchedFrame: true, success, skipped, total: services.length, failed, aborted: rxAborted };
@@ -1264,6 +1697,43 @@
   // =========================================================================
   // 6. BỘ MÁY ĐIỀN BIỂU MẪU & HOÀN TÁC
   // =========================================================================
+
+  function isChoiceAlreadyMatched(el, effectiveType, val) {
+    const parsed = parseSelect2Keyword(val);
+    if (effectiveType === 'checkbox') {
+      const shouldCheck = val === true || normalize(val) === 'true' || val === '1';
+      return el.checked === shouldCheck;
+    }
+    if (effectiveType === 'radio') {
+      const checked = getRadioGroup(el).find((r) => r.checked);
+      if (!checked) return false;
+      const t = normalize(val);
+      return normalize(checked.value) === t || normalize(getRadioOptionLabel(checked)) === t;
+    }
+    if (effectiveType === 'select') {
+      const opt = el.options?.[el.selectedIndex];
+      if (!opt) return false;
+      const curText = normalize(opt.text);
+      const curVal = normalize(opt.value);
+      return (
+        curVal === parsed.rawNorm ||
+        curText === parsed.rawNorm ||
+        (Boolean(parsed.nameNorm) && curText === parsed.nameNorm)
+      );
+    }
+    if (effectiveType === 'select2') {
+      const container = getSelect2Container(el);
+      if (!container || isMultiSelect2(el, container)) return false;
+      const cur = normalize(getSelect2Text(container));
+      if (!cur) return false;
+      return (
+        cur === parsed.rawNorm ||
+        stripBrackets(cur) === parsed.rawPlain ||
+        (Boolean(parsed.nameNorm) && (cur === parsed.nameNorm || stripBrackets(cur) === parsed.namePlain))
+      );
+    }
+    return false;
+  }
 
   async function fill({ fields = [], mode = 'skip' }) {
     const filledIndices = [];
@@ -1283,45 +1753,70 @@
       if (!found) continue;
 
       const { el, via } = found;
-      const alreadyFilled = isFieldFilled(el, type);
+      const s2Container = getSelect2Container(el);
+      const effectiveType =
+        type === 'select' && s2Container
+          ? 'select2'
+          : type === 'select2' && !s2Container && el.tagName === 'SELECT'
+          ? 'select'
+          : type;
 
-      if (mode === 'skip' && alreadyFilled) {
-        skippedIndices.push(i);
-        continue;
-      }
+      const isSingleChoice =
+        effectiveType === 'select' ||
+        effectiveType === 'radio' ||
+        effectiveType === 'checkbox' ||
+        (effectiveType === 'select2' && !isMultiSelect2(el, s2Container));
 
-      if (mode === 'append' && alreadyFilled) {
-        const canAppend =
-          type === 'text' ||
-          type === 'richtext' ||
-          (type === 'select2' && isMultiSelect2(el, getSelect2Container(el)));
-        if (!canAppend) {
+      const alreadyFilled = isFieldFilled(el, effectiveType);
+
+      if (isSingleChoice) {
+        if (isChoiceAlreadyMatched(el, effectiveType, value)) {
           skippedIndices.push(i);
           continue;
         }
+      } else {
+        if (mode === 'skip' && alreadyFilled) {
+          skippedIndices.push(i);
+          continue;
+        }
+        if (mode === 'append' && alreadyFilled) {
+          const canAppend =
+            effectiveType === 'text' ||
+            effectiveType === 'richtext' ||
+            (effectiveType === 'select2' && isMultiSelect2(el, s2Container));
+          if (!canAppend) {
+            skippedIndices.push(i);
+            continue;
+          }
+        }
       }
 
-      const snapItem = { selector: field.selector, label: field.label, type };
-      if (type === 'checkbox') snapItem.value = el.checked;
-      else if (type === 'radio') {
+      const snapItem = { selector: field.selector, label: field.label, type: effectiveType };
+      if (effectiveType === 'checkbox') snapItem.value = el.checked;
+      else if (effectiveType === 'radio') {
         const prev = getRadioGroup(el).find((r) => r.checked);
         snapItem.value = prev ? prev.value : null;
-      } else if (type === 'richtext') snapItem.value = getRichTextBody(el)?.innerHTML || '';
-      else if (type === 'select2') snapItem.value = getSelect2Text(getSelect2Container(el));
+      } else if (effectiveType === 'richtext') snapItem.value = getRichTextBody(el)?.innerHTML || '';
+      else if (effectiveType === 'select2') snapItem.value = getSelect2Text(s2Container);
       else snapItem.value = el.value || '';
       snapshot.push(snapItem);
 
       let ok = false;
-      if (type === 'select2') ok = await fillSelect2(el, value, mode);
-      else if (type === 'select') ok = fillStandardSelect(el, value);
-      else if (type === 'checkbox') {
+      if (effectiveType === 'select2') {
+        const s2Mode = isSingleChoice ? 'overwrite' : mode;
+        ok = await fillSelect2(el, value, s2Mode);
+      } else if (effectiveType === 'select') {
+        ok = fillStandardSelect(el, value);
+      } else if (effectiveType === 'checkbox') {
         const shouldCheck = value === true || normalize(value) === 'true' || value === '1';
         if (el.checked !== shouldCheck) el.click();
         highlight(el);
         ok = true;
-      } else if (type === 'radio') ok = fillRadio(el, value);
-      else if (type === 'richtext') ok = fillRichText(el, value, mode);
-      else {
+      } else if (effectiveType === 'radio') {
+        ok = fillRadio(el, value);
+      } else if (effectiveType === 'richtext') {
+        ok = fillRichText(el, value, mode);
+      } else {
         const nextVal = mode === 'append' && alreadyFilled ? `${el.value}\n${value}` : value;
         setNativeValue(el, nextVal);
         highlight(el);
@@ -1756,16 +2251,21 @@
   }
 
   // =========================================================================
-  // 8. THANH NỔI THU GỌN NGAY TRÊN TRANG HIS (SHADOW DOM — CHỈ TOP FRAME)
+  // 8. NÚT TRÒN NỔI HOVER BUNG DANH SÁCH DỌC (SHADOW DOM — CHỈ TOP FRAME)
   // =========================================================================
 
   let floatHost = null;
   let floatShadow = null;
   let floatRunning = false;
   let floatRunText = '';
+  let floatOpen = false;
+  let floatDragging = false;
+  let floatHoverTimer = null;
+  let floatPos = null;
   const LOCAL_THEME_KEY = 'his_af_local_theme';
+  const FLOAT_POS_KEY = '__his_af_float_fab_pos__';
   const floatDarkMq = window.matchMedia('(prefers-color-scheme: dark)');
-  let floatState = { enabled: false, collapsed: false, combos: [], theme: 'auto' };
+  let floatState = { enabled: false, combos: [], theme: 'auto' };
 
   function isFloatDark() {
     if (floatState.theme === 'dark') return true;
@@ -1773,56 +2273,147 @@
     return floatDarkMq.matches;
   }
 
+  function cancelFloatHoverClose() {
+    if (floatHoverTimer) {
+      clearTimeout(floatHoverTimer);
+      floatHoverTimer = null;
+    }
+  }
+
+  function scheduleFloatHoverClose(delayMs = 220) {
+    cancelFloatHoverClose();
+    floatHoverTimer = setTimeout(() => {
+      floatHoverTimer = null;
+      setFloatMenuOpen(false);
+    }, delayMs);
+  }
+
+  function loadFloatPos() {
+    if (floatPos) return floatPos;
+    const defTop = Math.max(80, Math.round(window.innerHeight * 0.42));
+    try {
+      const saved = JSON.parse(localStorage.getItem(FLOAT_POS_KEY) || 'null');
+      if (
+        saved &&
+        (saved.side === 'left' || saved.side === 'right') &&
+        typeof saved.offsetX === 'number' &&
+        typeof saved.top === 'number'
+      ) {
+        floatPos = { side: saved.side, offsetX: saved.offsetX, top: saved.top };
+        return floatPos;
+      }
+      if (saved && typeof saved.left === 'number' && typeof saved.top === 'number') {
+        const side = saved.left + 20 > window.innerWidth / 2 ? 'right' : 'left';
+        const offsetX =
+          side === 'right'
+            ? Math.max(6, window.innerWidth - saved.left - 40)
+            : Math.max(6, saved.left);
+        floatPos = { side, offsetX: Math.round(offsetX), top: Math.round(saved.top) };
+        return floatPos;
+      }
+    } catch {}
+    floatPos = { side: 'right', offsetX: 14, top: defTop };
+    return floatPos;
+  }
+
+  function applyFloatHostPosition() {
+    if (!floatHost || !floatHost.isConnected) return;
+    const pos = loadFloatPos();
+    const maxX = Math.max(6, window.innerWidth - 46);
+    const maxT = Math.max(6, window.innerHeight - 46);
+    const x = Math.max(6, Math.min(pos.offsetX, maxX));
+    const y = Math.max(6, Math.min(pos.top, maxT));
+
+    if (pos.side === 'right') {
+      floatHost.style.left = 'auto';
+      floatHost.style.right = `${Math.round(x)}px`;
+    } else {
+      floatHost.style.right = 'auto';
+      floatHost.style.left = `${Math.round(x)}px`;
+    }
+    floatHost.style.top = `${Math.round(y)}px`;
+  }
+
+  function updateFloatMenuDirection() {
+    if (!floatHost || !floatShadow) return;
+    const wrap = floatShadow.querySelector('.wrap');
+    if (!wrap) return;
+    const rect = floatHost.getBoundingClientRect();
+    const alignRight = rect.left + rect.width / 2 > window.innerWidth / 2;
+    const openUp = rect.top + rect.height / 2 > window.innerHeight * 0.56;
+    wrap.classList.toggle('dock-r', alignRight);
+    wrap.classList.toggle('dock-l', !alignRight);
+    wrap.classList.toggle('open-up', openUp);
+    wrap.classList.toggle('open-dn', !openUp);
+  }
+
+  function setFloatMenuOpen(nextOpen) {
+    const target = Boolean(nextOpen && !floatRunning && !floatDragging);
+    floatOpen = target;
+    if (!floatShadow) return;
+    const wrap = floatShadow.querySelector('.wrap');
+    const fab = floatShadow.getElementById('fFab');
+    if (target) updateFloatMenuDirection();
+    wrap?.classList.toggle('is-open', target);
+    fab?.classList.toggle('is-open', target);
+  }
+
   function renderFloatingBar() {
     if (window !== window.top) return;
 
     if (!floatState.enabled) {
-      floatHost?.remove();
+      cancelFloatHoverClose();
+      floatOpen = false;
+      document.querySelectorAll('#__his_autofill_float_host__').forEach((n) => n.remove());
       floatHost = null;
       floatShadow = null;
       return;
     }
 
-    if (!floatHost) {
+    if (!floatHost || !floatHost.isConnected) {
+      document.querySelectorAll('#__his_autofill_float_host__').forEach((n) => n.remove());
       floatHost = document.createElement('div');
       floatHost.id = '__his_autofill_float_host__';
       Object.assign(floatHost.style, {
         position: 'fixed',
-        top: '10px',
-        right: '16px',
+        width: '40px',
+        height: '40px',
         zIndex: '2147483645'
       });
 
-      try {
-        const savedPos = JSON.parse(localStorage.getItem('__his_af_float_pos__') || 'null');
-        if (savedPos && typeof savedPos.left === 'number' && typeof savedPos.top === 'number') {
-          floatHost.style.right = 'auto';
-          floatHost.style.left = `${Math.max(4, Math.min(savedPos.left, window.innerWidth - 120))}px`;
-          floatHost.style.top = `${Math.max(4, Math.min(savedPos.top, window.innerHeight - 44))}px`;
-        }
-      } catch {}
-
       floatShadow = floatHost.attachShadow({ mode: 'open' });
       document.documentElement.appendChild(floatHost);
+      applyFloatHostPosition();
+    } else {
+      document.querySelectorAll('#__his_autofill_float_host__').forEach((n) => {
+        if (n !== floatHost) n.remove();
+      });
+      applyFloatHostPosition();
     }
+
+    const hostRect = floatHost.getBoundingClientRect();
+    const alignRight = hostRect.left + hostRect.width / 2 > window.innerWidth / 2;
+    const openUp = hostRect.top + hostRect.height / 2 > window.innerHeight * 0.56;
 
     const topCombos = [...floatState.combos]
       .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)))
       .slice(0, 5);
 
-    const pillsHtml = topCombos.length
+    const listHtml = topCombos.length
       ? topCombos
           .map(
             (c, idx) => `
-          <button class="pill" data-id="${escapeHtml(c.id)}" title="${escapeHtml(c.name)} (Alt+${idx + 1})">
-            <span class="k">${idx + 1}</span>
-            <span class="t">${escapeHtml(c.name)}</span>
+          <button type="button" class="item" data-id="${escapeHtml(c.id)}" title="${escapeHtml(c.name)} (Alt+${idx + 1})">
+            <span class="k">A${idx + 1}</span>
+            <span class="name">${escapeHtml(c.name)}</span>
           </button>`
           )
           .join('')
-      : `<span class="empty">Chưa có kịch bản</span>`;
+      : `<div class="empty">Chưa có kịch bản — mở Side Panel để tạo</div>`;
 
     const darkClass = isFloatDark() ? ' dark' : '';
+    const openClass = floatOpen && !floatRunning ? ' is-open' : '';
+    const posClass = `${alignRight ? ' dock-r' : ' dock-l'}${openUp ? ' open-up' : ' open-dn'}`;
 
     floatShadow.innerHTML = `
       <style>
@@ -1832,86 +2423,173 @@
           font-variant-numeric: tabular-nums;
           -webkit-font-smoothing: antialiased;
         }
-        .bar {
-          --bg: rgba(255, 255, 255, 0.94);
-          --surface-2: #f1f5f9;
-          --hover: rgba(15, 23, 42, 0.055);
-          --border: rgba(15, 23, 42, 0.11);
-          --border-strong: rgba(15, 23, 42, 0.16);
+        .wrap {
+          --bg: rgba(255, 255, 255, 0.97);
+          --surface: #f8fafc;
+          --hover: rgba(37, 99, 235, 0.09);
+          --hover-neutral: rgba(15, 23, 42, 0.06);
+          --border: rgba(15, 23, 42, 0.12);
           --text: #0f172a;
           --muted: #64748b;
-          --faint: #94a3b8;
           --accent: #2563eb;
           --accent-hover: #1d4ed8;
-          --accent-soft: rgba(37, 99, 235, 0.1);
-          --accent-ring: rgba(37, 99, 235, 0.2);
+          --accent-soft: rgba(37, 99, 235, 0.11);
+          --accent-ring: rgba(37, 99, 235, 0.24);
           --danger: #dc2626;
-          --shadow: 0 4px 12px rgba(15, 23, 42, 0.08), 0 10px 26px rgba(15, 23, 42, 0.1);
+          --shadow: 0 8px 24px rgba(15, 23, 42, 0.16), 0 2px 8px rgba(15, 23, 42, 0.08);
+          --fab-shadow: 0 4px 14px rgba(37, 99, 235, 0.38), 0 2px 5px rgba(15, 23, 42, 0.16);
 
+          position: relative;
+          width: 40px;
+          height: 40px;
+          user-select: none;
+        }
+        .wrap.dark {
+          --bg: rgba(15, 23, 42, 0.96);
+          --surface: #111827;
+          --hover: rgba(59, 130, 246, 0.18);
+          --hover-neutral: rgba(255, 255, 255, 0.08);
+          --border: rgba(255, 255, 255, 0.13);
+          --text: #f1f5f9;
+          --muted: #94a3b8;
+          --accent: #3b82f6;
+          --accent-hover: #60a5fa;
+          --accent-soft: rgba(59, 130, 246, 0.2);
+          --accent-ring: rgba(59, 130, 246, 0.34);
+          --danger: #ef4444;
+          --shadow: 0 12px 32px rgba(0, 0, 0, 0.52), 0 2px 8px rgba(0, 0, 0, 0.32);
+          --fab-shadow: 0 4px 16px rgba(37, 99, 235, 0.48), 0 2px 6px rgba(0, 0, 0, 0.42);
+        }
+
+        /* Nút tròn nổi 38x38px */
+        .fab {
+          all: unset;
+          box-sizing: border-box;
+          width: 38px;
+          height: 38px;
+          border-radius: 50%;
           display: inline-flex;
           align-items: center;
-          gap: 3px;
-          padding: 4px 5px;
-          border-radius: 10px;
+          justify-content: center;
+          cursor: grab;
+          background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%);
+          color: #ffffff;
+          border: 2px solid rgba(255, 255, 255, 0.85);
+          box-shadow: var(--fab-shadow);
+          transition: transform 0.12s ease, box-shadow 0.14s ease, filter 0.14s ease;
+        }
+        .wrap.dark .fab { border-color: rgba(255, 255, 255, 0.28); }
+        .fab:hover { transform: scale(1.06); filter: brightness(1.06); }
+        .fab:active { cursor: grabbing; transform: scale(0.95); }
+        .fab.is-open { box-shadow: 0 0 0 4px var(--accent-ring), var(--fab-shadow); }
+
+        .spin-w {
+          width: 16px;
+          height: 16px;
+          border: 2px solid rgba(255, 255, 255, 0.32);
+          border-top-color: #ffffff;
+          border-radius: 50%;
+          animation: sp 0.7s linear infinite;
+        }
+        @keyframes sp { to { transform: rotate(360deg); } }
+
+        /* Danh sách dọc bung mượt khi hover (không dựng lại DOM) */
+        .menu {
+          position: absolute;
+          width: 248px;
           background: var(--bg);
           color: var(--text);
           border: 1px solid var(--border);
+          border-radius: 12px;
           box-shadow: var(--shadow);
-          backdrop-filter: blur(10px);
-          max-width: calc(100vw - 24px);
-          user-select: none;
+          backdrop-filter: blur(12px);
+          opacity: 0;
+          visibility: hidden;
+          pointer-events: none;
+          transform: scale(0.96);
+          transition: opacity 0.13s ease, transform 0.13s cubic-bezier(0.16, 1, 0.3, 1), visibility 0.13s ease;
         }
-        .bar.dark {
-          --bg: rgba(11, 17, 32, 0.93);
-          --surface-2: #1e293b;
-          --hover: rgba(255, 255, 255, 0.07);
-          --border: rgba(255, 255, 255, 0.1);
-          --border-strong: rgba(255, 255, 255, 0.16);
-          --text: #f1f5f9;
-          --muted: #94a3b8;
-          --faint: #64748b;
-          --accent: #3b82f6;
-          --accent-hover: #60a5fa;
-          --accent-soft: rgba(59, 130, 246, 0.18);
-          --accent-ring: rgba(59, 130, 246, 0.28);
-          --danger: #ef4444;
-          --shadow: 0 6px 16px rgba(0, 0, 0, 0.4), 0 14px 32px rgba(0, 0, 0, 0.45);
+        .wrap.is-open .menu {
+          opacity: 1;
+          visibility: visible;
+          pointer-events: auto;
+          transform: scale(1);
         }
-        .drag {
-          cursor: grab;
-          display: inline-flex;
+        /* Cầu nối hover tàng hình giữa nút tròn và danh sách để không bị tắt giữa chừng */
+        .menu::before {
+          content: '';
+          position: absolute;
+          left: 0;
+          right: 0;
+          height: 14px;
+        }
+        .open-dn .menu::before { top: -14px; }
+        .open-up .menu::before { bottom: -14px; }
+
+        .dock-r .menu { right: 0; }
+        .dock-l .menu { left: 0; }
+        .open-dn .menu { top: 46px; transform-origin: top right; }
+        .open-up .menu { bottom: 46px; transform-origin: bottom right; }
+        .dock-l.open-dn .menu { transform-origin: top left; }
+        .dock-l.open-up .menu { transform-origin: bottom left; }
+
+        .menu-inner {
+          border-radius: 11px;
+          overflow: hidden;
+        }
+
+        .menu-head {
+          display: flex;
           align-items: center;
-          padding: 2px 3px;
-          color: var(--faint);
-          transition: color 0.12s;
+          justify-content: space-between;
+          padding: 8px 10px 6px;
+          border-bottom: 1px solid var(--border);
+          font-size: 11px;
+          font-weight: 650;
+          color: var(--muted);
+          letter-spacing: 0.01em;
         }
-        .drag:hover { color: var(--text); }
-        .drag:active { cursor: grabbing; }
-        .pill {
+        .menu-head-l { display: inline-flex; align-items: center; gap: 5px; color: var(--text); }
+        .menu-head-ico { color: var(--accent); display: inline-flex; }
+
+        .list {
+          padding: 5px;
+          display: flex;
+          flex-direction: column;
+          gap: 2px;
+          max-height: 290px;
+          overflow-y: auto;
+        }
+        .item {
           all: unset;
+          box-sizing: border-box;
+          width: 100%;
           cursor: pointer;
-          display: inline-flex;
-          align-items: center;
-          gap: 5px;
-          padding: 4px 7px;
-          border-radius: 7px;
-          font-size: 12px;
+          display: flex;
+          align-items: flex-start;
+          gap: 8px;
+          padding: 7px 8px;
+          border-radius: 8px;
+          font-size: 12.5px;
           font-weight: 500;
+          line-height: 1.35;
           color: var(--text);
-          background: transparent;
           border: 1px solid transparent;
-          transition: background 0.13s, color 0.13s, border-color 0.13s, transform 0.08s ease;
-          max-width: 148px;
+          transition: background 0.12s, border-color 0.12s, color 0.12s, transform 0.08s;
         }
-        .pill:hover { background: var(--accent-soft); border-color: var(--accent-ring); color: var(--accent); }
-        .pill:active { transform: scale(0.975); }
+        .item:hover {
+          background: var(--hover);
+          border-color: var(--accent-ring);
+          color: var(--accent);
+        }
+        .item:active { transform: scale(0.985); }
         .k {
           font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
           font-size: 10px;
-          font-weight: 600;
-          min-width: 16px;
-          height: 16px;
-          padding: 0 3px;
+          font-weight: 700;
+          min-width: 22px;
+          height: 19px;
+          margin-top: 1px;
           border-radius: 5px;
           display: inline-flex;
           align-items: center;
@@ -1921,144 +2599,229 @@
           border: 1px solid var(--accent-ring);
           flex-shrink: 0;
         }
-        .pill:hover .k { background: var(--accent); color: #fff; border-color: transparent; }
-        .t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-        .empty { font-size: 11.5px; color: var(--muted); padding: 0 6px; }
-        .run-wrap { display: inline-flex; align-items: center; gap: 6px; padding: 0 6px; }
-        .spin {
-          width: 11px;
-          height: 11px;
-          border: 1.8px solid var(--accent-ring);
-          border-top-color: var(--accent);
-          border-radius: 50%;
-          animation: sp 0.7s linear infinite;
-          flex-shrink: 0;
+        .item:hover .k { background: var(--accent); color: #fff; border-color: transparent; }
+        .name {
+          flex: 1;
+          min-width: 0;
+          display: -webkit-box;
+          -webkit-line-clamp: 2;
+          -webkit-box-orient: vertical;
+          overflow: hidden;
+          word-break: break-word;
         }
-        @keyframes sp { to { transform: rotate(360deg); } }
+        .empty {
+          font-size: 12px;
+          color: var(--muted);
+          text-align: center;
+          padding: 14px 10px;
+          line-height: 1.45;
+        }
+
+        .menu-foot {
+          display: grid;
+          grid-template-columns: 1fr 1fr;
+          gap: 5px;
+          padding: 6px;
+          background: var(--surface);
+          border-top: 1px solid var(--border);
+        }
+        .foot-btn {
+          all: unset;
+          box-sizing: border-box;
+          cursor: pointer;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          gap: 5px;
+          padding: 6px 8px;
+          border-radius: 7px;
+          font-size: 11.5px;
+          font-weight: 600;
+          color: var(--text);
+          background: transparent;
+          border: 1px solid var(--border);
+          transition: background 0.12s, color 0.12s, border-color 0.12s;
+        }
+        .foot-btn:hover { background: var(--hover-neutral); border-color: var(--accent-ring); color: var(--accent); }
+
+        /* Thanh trạng thái gọn khi đang chạy kịch bản */
+        .run-pill {
+          position: absolute;
+          top: 2px;
+          height: 34px;
+          padding: 0 6px 0 11px;
+          border-radius: 999px;
+          background: var(--bg);
+          border: 1px solid var(--border);
+          box-shadow: var(--shadow);
+          display: inline-flex;
+          align-items: center;
+          gap: 8px;
+          white-space: nowrap;
+        }
+        .dock-r .run-pill { right: 46px; }
+        .dock-l .run-pill { left: 46px; }
         .run-msg {
           font-size: 11.5px;
+          font-weight: 600;
           color: var(--accent);
-          font-weight: 500;
-          max-width: 220px;
-          white-space: nowrap;
+          max-width: 190px;
           overflow: hidden;
           text-overflow: ellipsis;
         }
         .stop {
           all: unset;
           cursor: pointer;
-          padding: 4px 9px;
-          border-radius: 6px;
+          padding: 4px 10px;
+          border-radius: 999px;
           background: var(--danger);
           color: #fff;
-          font-size: 11.5px;
-          font-weight: 500;
-          transition: opacity 0.12s, transform 0.08s ease;
+          font-size: 11px;
+          font-weight: 600;
         }
         .stop:hover { opacity: 0.9; }
-        .stop:active { transform: scale(0.97); }
-        .sep { width: 1px; height: 16px; background: var(--border); margin: 0 2px; flex-shrink: 0; }
-        .ico {
-          all: unset;
-          cursor: pointer;
-          width: 24px;
-          height: 24px;
-          border-radius: 6px;
-          display: inline-flex;
-          align-items: center;
-          justify-content: center;
-          color: var(--muted);
-          flex-shrink: 0;
-          transition: background 0.12s, color 0.12s, transform 0.08s ease;
-        }
-        .ico:hover { background: var(--hover); color: var(--text); }
-        .ico:active { transform: scale(0.96); }
-        .mini-btn {
-          all: unset;
-          cursor: pointer;
-          display: inline-flex;
-          align-items: center;
-          gap: 5px;
-          padding: 4px 8px;
-          border-radius: 7px;
-          font-size: 11.5px;
-          font-weight: 600;
-          color: var(--accent);
-          background: var(--accent-soft);
-        }
-        .mini-btn:hover { background: var(--accent); color: #fff; }
       </style>
-      <div class="bar${darkClass}">
-        <span class="drag" id="fDrag" title="Kéo để di chuyển thanh nổi">
-          <svg width="10" height="14" viewBox="0 0 12 16" fill="currentColor"><circle cx="3.5" cy="3.5" r="1.2"/><circle cx="8.5" cy="3.5" r="1.2"/><circle cx="3.5" cy="8" r="1.2"/><circle cx="8.5" cy="8" r="1.2"/><circle cx="3.5" cy="12.5" r="1.2"/><circle cx="8.5" cy="12.5" r="1.2"/></svg>
-        </span>
+
+      <div class="wrap${darkClass}${posClass}${openClass}" id="fWrap">
+        <button type="button" class="fab${openClass}" id="fFab" title="${floatRunning ? 'Đang chạy kịch bản...' : 'HIS Auto-Fill · Di chuột để mở nhanh · Kéo để di chuyển'}">
+          ${
+            floatRunning
+              ? '<span class="spin-w"></span>'
+              : '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg>'
+          }
+        </button>
+
         ${
           floatRunning
-            ? `<span class="run-wrap"><span class="spin"></span><span class="run-msg">${escapeHtml(floatRunText || 'Đang chạy...')}</span></span>
-               <button class="stop" id="fStop">Dừng</button>`
-            : floatState.collapsed
-            ? `<button class="mini-btn" id="fExpand" title="Mở rộng thanh kịch bản nhanh">
-                 <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg>
-                 <span>HIS (${topCombos.length})</span>
-               </button>`
-            : `${pillsHtml}
-               <span class="sep"></span>
-               <button class="ico" id="fOpenPanel" title="Mở bảng điều khiển Side Panel">
-                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M15 3v18"/></svg>
-               </button>
-               <button class="ico" id="fCollapse" title="Thu gọn thanh nổi">
-                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M5 12h14"/></svg>
-               </button>`
+            ? `<div class="run-pill">
+                 <span class="run-msg">${escapeHtml(floatRunText || 'Đang chạy...')}</span>
+                 <button type="button" class="stop" id="fStop">Dừng</button>
+               </div>`
+            : `<div class="menu" id="fMenu">
+                 <div class="menu-inner">
+                   <div class="menu-head">
+                     <span class="menu-head-l">
+                       <span class="menu-head-ico"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg></span>
+                       <span>Chạy nhanh</span>
+                     </span>
+                     <span>Alt+1..5</span>
+                   </div>
+                   <div class="list">${listHtml}</div>
+                   <div class="menu-foot">
+                     <button type="button" class="foot-btn" id="fUndo" title="Hoàn tác lần điền biểu mẫu gần nhất">
+                       <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg>
+                       <span>Hoàn tác</span>
+                     </button>
+                     <button type="button" class="foot-btn" id="fOpenPanel" title="Mở bảng điều khiển Side Panel">
+                       <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M15 3v18"/></svg>
+                       <span>Side Panel</span>
+                     </button>
+                   </div>
+                 </div>
+               </div>`
         }
       </div>
     `;
 
-    floatShadow.querySelectorAll('.pill').forEach((btn) => {
-      btn.addEventListener('click', () => {
+    const wrap = floatShadow.getElementById('fWrap');
+    const fab = floatShadow.getElementById('fFab');
+    const menu = floatShadow.getElementById('fMenu');
+
+    // Hover vào nút tròn -> mở ngay lập tức; rời chuột khỏi cả nút & danh sách -> tự đóng sau 220ms
+    fab?.addEventListener('mouseenter', () => {
+      if (floatRunning || floatDragging) return;
+      cancelFloatHoverClose();
+      setFloatMenuOpen(true);
+    });
+    menu?.addEventListener('mouseenter', () => {
+      cancelFloatHoverClose();
+    });
+    wrap?.addEventListener('mouseleave', () => {
+      if (floatOpen && !floatDragging) scheduleFloatHoverClose(220);
+    });
+
+    // Bấm chọn kịch bản -> tự đóng & chạy ngay
+    floatShadow.querySelectorAll('.item').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        cancelFloatHoverClose();
+        setFloatMenuOpen(false);
         chrome.runtime.sendMessage({ type: 'HIS_RUN_COMBO', comboId: btn.dataset.id });
       });
     });
 
-    floatShadow.getElementById('fStop')?.addEventListener('click', () => {
+    floatShadow.getElementById('fStop')?.addEventListener('click', (e) => {
+      e.stopPropagation();
       chrome.runtime.sendMessage({ type: 'HIS_STOP_COMBO' });
     });
 
-    floatShadow.getElementById('fOpenPanel')?.addEventListener('click', () => {
+    floatShadow.getElementById('fUndo')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      cancelFloatHoverClose();
+      setFloatMenuOpen(false);
+      chrome.runtime.sendMessage({ type: 'HIS_UNDO' });
+    });
+
+    floatShadow.getElementById('fOpenPanel')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      cancelFloatHoverClose();
+      setFloatMenuOpen(false);
       chrome.runtime.sendMessage({ type: 'HIS_OPEN_SIDEPANEL' });
     });
 
-    floatShadow.getElementById('fCollapse')?.addEventListener('click', () => {
-      floatState.collapsed = true;
-      renderFloatingBar();
-    });
-
-    floatShadow.getElementById('fExpand')?.addEventListener('click', () => {
-      floatState.collapsed = false;
-      renderFloatingBar();
-    });
-
-    const dragHandle = floatShadow.getElementById('fDrag');
-    dragHandle?.addEventListener('pointerdown', (e) => {
+    // Kéo thả tự do (neo đúng mép gần nhất để không trôi khi đóng/mở Side Panel)
+    fab?.addEventListener('pointerdown', (e) => {
+      if (typeof e.button === 'number' && e.button !== 0) return;
       e.preventDefault();
+      e.stopPropagation();
+
+      const startX = e.clientX;
+      const startY = e.clientY;
       const rect = floatHost.getBoundingClientRect();
-      const offsetX = e.clientX - rect.left;
-      const offsetY = e.clientY - rect.top;
+      const offsetX = startX - rect.left;
+      const offsetY = startY - rect.top;
+      let moved = false;
 
       const onMove = (ev) => {
-        const left = Math.max(4, Math.min(ev.clientX - offsetX, window.innerWidth - rect.width - 4));
-        const top = Math.max(4, Math.min(ev.clientY - offsetY, window.innerHeight - rect.height - 4));
+        if (!moved && Math.hypot(ev.clientX - startX, ev.clientY - startY) < 4) return;
+        if (!moved) {
+          moved = true;
+          floatDragging = true;
+          cancelFloatHoverClose();
+          setFloatMenuOpen(false);
+        }
+        const left = Math.max(6, Math.min(ev.clientX - offsetX, window.innerWidth - 46));
+        const top = Math.max(6, Math.min(ev.clientY - offsetY, window.innerHeight - 46));
         floatHost.style.right = 'auto';
-        floatHost.style.left = `${left}px`;
-        floatHost.style.top = `${top}px`;
+        floatHost.style.left = `${Math.round(left)}px`;
+        floatHost.style.top = `${Math.round(top)}px`;
       };
 
       const onUp = () => {
         window.removeEventListener('pointermove', onMove);
         window.removeEventListener('pointerup', onUp);
-        const finalRect = floatHost.getBoundingClientRect();
-        try {
-          localStorage.setItem('__his_af_float_pos__', JSON.stringify({ left: finalRect.left, top: finalRect.top }));
-        } catch {}
+        if (moved) {
+          floatDragging = false;
+          const finalRect = floatHost.getBoundingClientRect();
+          const side = finalRect.left + finalRect.width / 2 > window.innerWidth / 2 ? 'right' : 'left';
+          const distEdge =
+            side === 'right'
+              ? Math.max(6, window.innerWidth - finalRect.right)
+              : Math.max(6, finalRect.left);
+          floatPos = {
+            side,
+            offsetX: Math.round(distEdge),
+            top: Math.max(6, Math.round(finalRect.top))
+          };
+          try {
+            localStorage.setItem(FLOAT_POS_KEY, JSON.stringify(floatPos));
+          } catch {}
+          applyFloatHostPosition();
+          updateFloatMenuDirection();
+        } else if (!floatRunning) {
+          cancelFloatHoverClose();
+          setFloatMenuOpen(!floatOpen);
+        }
       };
 
       window.addEventListener('pointermove', onMove);
@@ -2069,6 +2832,10 @@
   function setFloatingRunning(running, text = '') {
     floatRunning = Boolean(running);
     floatRunText = text;
+    if (floatRunning) {
+      cancelFloatHoverClose();
+      floatOpen = false;
+    }
     if (floatState.enabled) renderFloatingBar();
   }
 
@@ -2091,10 +2858,10 @@
 
   if (window === window.top) {
     syncFloatingBarFromStorage();
-    floatDarkMq.addEventListener('change', () => {
+    const onFloatDarkChange = () => {
       if (floatState.theme === 'auto' && floatState.enabled) renderFloatingBar();
-    });
-    chrome.storage.onChanged.addListener((changes, area) => {
+    };
+    const onFloatStorageChange = (changes, area) => {
       if (area !== 'local') return;
       if (
         changes[STORAGE_KEYS.auth] ||
@@ -2104,26 +2871,58 @@
       ) {
         syncFloatingBarFromStorage();
       }
-    });
+    };
+    const onFloatOutsideDown = (e) => {
+      if (!floatOpen || !floatHost) return;
+      const path = e.composedPath ? e.composedPath() : [];
+      if (e.target === floatHost || path.includes(floatHost)) return;
+      cancelFloatHoverClose();
+      setFloatMenuOpen(false);
+    };
+    const onFloatEsc = (e) => {
+      if (e.key === 'Escape' && floatOpen) {
+        cancelFloatHoverClose();
+        setFloatMenuOpen(false);
+      }
+    };
+    const onFloatResize = () => {
+      if (floatState.enabled && floatHost) {
+        applyFloatHostPosition();
+        if (floatOpen) updateFloatMenuDirection();
+      }
+    };
+
+    floatDarkMq.addEventListener('change', onFloatDarkChange);
+    chrome.storage.onChanged.addListener(onFloatStorageChange);
+    document.addEventListener('pointerdown', onFloatOutsideDown, true);
+    document.addEventListener('keydown', onFloatEsc, true);
+    window.addEventListener('resize', onFloatResize);
+
+    cleanupTasks.push(
+      () => cancelFloatHoverClose(),
+      () => floatDarkMq.removeEventListener('change', onFloatDarkChange),
+      () => chrome.storage.onChanged.removeListener(onFloatStorageChange),
+      () => document.removeEventListener('pointerdown', onFloatOutsideDown, true),
+      () => document.removeEventListener('keydown', onFloatEsc, true),
+      () => window.removeEventListener('resize', onFloatResize)
+    );
   }
 
   // =========================================================================
   // 9. PHÍM TẮT ALT + 1..5 (CHẠY ĐƯỢC CẢ KHI ĐÃ ĐÓNG SIDE PANEL)
   // =========================================================================
 
-  document.addEventListener(
-    'keydown',
-    (e) => {
-      if (isPicking || !e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
-      const match = /^Digit([1-5])$/.exec(e.code);
-      if (!match) return;
+  const onHotkeyKeyDown = (e) => {
+    if (isPicking || !e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    const match = /^Digit([1-5])$/.exec(e.code);
+    if (!match) return;
 
-      e.preventDefault();
-      e.stopPropagation();
-      chrome.runtime.sendMessage({ type: 'HIS_RUN_COMBO', slotIndex: Number(match[1]) - 1 });
-    },
-    true
-  );
+    e.preventDefault();
+    e.stopPropagation();
+    chrome.runtime.sendMessage({ type: 'HIS_RUN_COMBO', slotIndex: Number(match[1]) - 1 });
+  };
+  document.addEventListener('keydown', onHotkeyKeyDown, true);
+  cleanupTasks.push(() => document.removeEventListener('keydown', onHotkeyKeyDown, true));
   // =========================================================================
   // 10. LIVE RECORDER XUYÊN TAB (TỰ GHI THAO TÁC KHÁM, MÃ BỆNH & KÊ ĐƠN)
   // =========================================================================
@@ -2346,12 +3145,14 @@
   }
 
   syncRecorderFromStorage();
-  chrome.storage.onChanged.addListener((changes, area) => {
+  const onRecStorageChange = (changes, area) => {
     if (area !== 'local') return;
     if (changes[STORAGE_KEYS.recSession] || changes[STORAGE_KEYS.icdMap] || changes[STORAGE_KEYS.svcMap] || changes[STORAGE_KEYS.rxMap]) {
       syncRecorderFromStorage();
     }
-  });
+  };
+  chrome.storage.onChanged.addListener(onRecStorageChange);
+  cleanupTasks.push(() => chrome.storage.onChanged.removeListener(onRecStorageChange));
   // =========================================================================
   // 11. AUTO-DETECT 1 CHẠM, CHỐNG RỚT SELECT2 & TỰ VÁ NGẦM (SELF-HEALING)
   // =========================================================================
@@ -2967,7 +3768,12 @@
     const map = { ...(payload.map || {}) };
     const healedSvcMap = {};
 
-    if (!safeFindEl(map.dichVu) || !safeFindEl(map.btnChon)) {
+    const needNoi =
+      Array.isArray(payload.services) &&
+      payload.services.some((s) => String(s?.noiThucHien || '').trim()) &&
+      !safeFindEl(map.noiThucHien);
+
+    if (!safeFindEl(map.dichVu) || !safeFindEl(map.btnChon) || needNoi) {
       const det = autoDetectHisFields({ silent: true })?.detected?.svc || {};
       Object.entries(det).forEach(([k, info]) => {
         if (info?.selector && !safeFindEl(map[k])) {
@@ -2977,13 +3783,533 @@
       });
     }
 
+    if (needNoi && !safeFindEl(map.noiThucHien) && safeFindEl(map.dichVu)) {
+      const guessedNoi = findServiceRoomElement(map);
+      if (guessedNoi) {
+        const sel = buildAutoSelector(guessedNoi);
+        if (sel) {
+          map.noiThucHien = sel;
+          healedSvcMap.noiThucHien = sel;
+        }
+      }
+    }
+
     const res = await fillServices({ ...payload, map });
     if (res?.matchedFrame && Object.keys(healedSvcMap).length) res.healedSvcMap = healedSvcMap;
     return res;
   }
 
+  // =========================================================================
+  // 12. LẤY DIỄN BIẾN BỆNH TỪ Y LỆNH & TÁCH LÂM SÀNG / CLS (CHỐNG NHẦM CA)
+  // =========================================================================
+
+  function extractPatientIdentity() {
+    const text = `${document.title || ''}\n${document.body?.innerText || ''}`;
+    if (!text.trim()) return { code: '', name: '' };
+
+    let code = '';
+    let name = '';
+
+    // 1. Tiêu đề Y lệnh (có hoặc không có dấu :, kể cả tách dòng):
+    //    "Thông tin y lệnh ngoại trú 25041066 | ĐOÀN THỊ CHẤT, 12/02/1949..."
+    const mOrder = text.match(
+      /(?:thông tin y lệnh|y lệnh\s+(?:ngoại|nội)\s*trú)[^\d\n]{0,40}[\s:\-–]*(\d{5,14})\s*[|\-–]\s*([^,\n|]{2,60})/i
+    );
+    if (mOrder) {
+      code = mOrder[1].trim();
+      name = mOrder[2].replace(/\s+/g, ' ').trim();
+    }
+
+    // 2. Dạng tổng quát "25041066 | ĐOÀN THỊ CHẤT, 12/02/1949..."
+    if (!code || !name) {
+      const mPair = text.match(
+        /(?:^|[\s:(\[])(\d{6,14})\s*\|\s*([^,\n|]{2,60}?)\s*,\s*(?:\d{1,2}\/\d{1,2}\/\d{4}|Nam|Nữ|Nu|\d{1,3}\s*(?:tuổi|tháng|ngày))/i
+      );
+      if (mPair) {
+        if (!code) code = mPair[1].trim();
+        if (!name) name = mPair[2].replace(/\s+/g, ' ').trim();
+      }
+    }
+
+    // 3. Mã hồ sơ cạnh BHYT / Thu phí... trên thanh thông tin bệnh nhân
+    if (!code) {
+      const mCode =
+        text.match(/(?:^|[\s:(\[])(\d{6,14})\s*\|\s*(?:BHYT|Thu phí|Viện phí|Yêu cầu|Miễn phí|Dịch vụ|Khám)/i) ||
+        text.match(/(?:mã\s*(?:hs|ba|bn|hồ sơ|bệnh án|yt|người bệnh)|số\s*(?:vào viện|hs|ba))\s*[:#]?\s*(\d{5,14})/i);
+      if (mCode) code = mCode[1].trim();
+    }
+
+    // 4. Họ tên trên thanh bên phải: "ĐOÀN THỊ CHẤT(77 tuổi)", "ĐỖ VĂN THẮNG | Nam | 51 tuổi"...
+    if (!name) {
+      const nameMatches = [
+        text.match(/([^\n|,:]{2,60}?)\s*\|\s*(?:Nam|Nữ|Nu)\s*\|\s*\d{1,3}\s*(?:tuổi|tháng|ngày)/i),
+        text.match(/([^\n|,:]{2,60}?)\s*\n\s*(?:Nam|Nữ|Nu)\s*\|\s*\d{1,3}\s*(?:tuổi|tháng|ngày)/i),
+        text.match(/([^\n|,:()]{2,60}?)\s*[|(]\s*\d{1,3}\s*(?:tuổi|tháng|ngày)/i),
+        text.match(/(?:họ\s*(?:và\s*)?tên|người bệnh|bệnh nhân)\s*:\s*([^\n|,]{2,60})/i)
+      ];
+      for (const m of nameMatches) {
+        if (!m) continue;
+        const cand = m[1].replace(/\s+/g, ' ').trim();
+        if (cand && !/^(?:nam|nữ|nu)$/i.test(cand)) {
+          name = cand;
+          break;
+        }
+      }
+    }
+
+    return { code, name };
+  }
+
+  function cleanFieldHeadingText(raw) {
+    return cleanLabel(
+      String(raw || '')
+        .replace(/(?:^|\s)(?:mẫu mới|chọn mẫu|mẫu cũ|lấy từ y lệnh)(?=\s|$)/gi, ' ')
+        .replace(/\*/g, ' ')
+    );
+  }
+
+  function getTextareaLabelInfo(ta) {
+    if (!ta) return { text: '', labelEl: null, attrText: '' };
+
+    const attrText = normViText(
+      [
+        ta.id,
+        ta.getAttribute('name'),
+        ta.getAttribute('ng-model'),
+        ta.getAttribute('formcontrolname'),
+        ta.getAttribute('data-field'),
+        ta.getAttribute('placeholder'),
+        ta.getAttribute('aria-label'),
+        ta.getAttribute('title')
+      ]
+        .filter(Boolean)
+        .join(' ')
+    );
+
+    const readTextWithoutButtons = (node) => {
+      if (!node || node.nodeType !== 1) return '';
+      const clone = node.cloneNode(true);
+      clone
+        .querySelectorAll('button, input, select, textarea, .select2-container, [data-his-af-inline], a.btn, [role="button"]')
+        .forEach((n) => n.remove());
+      return cleanFieldHeadingText(clone.textContent);
+    };
+
+    // 1. Nhãn gắn trực tiếp qua label[for]
+    if (ta.id) {
+      const lbl = document.querySelector(`label[for="${CSS.escape(ta.id)}"]`);
+      const txt = readTextWithoutButtons(lbl);
+      if (txt) return { text: txt, labelEl: lbl, attrText };
+    }
+
+    // 2. Leo lên tối đa 4 cấp cha; luôn kiểm tra nhãn liền kề trước khi ngắt cột nhiều textarea
+    let cur = ta;
+    for (let depth = 0; depth < 4 && cur.parentElement && cur.parentElement !== document.body; depth++) {
+      let prev = cur.previousElementSibling;
+      while (prev) {
+        if (prev.matches?.('textarea, input, select') || prev.querySelector?.('textarea')) break;
+        if (!/^(BUTTON|SCRIPT|STYLE)$/.test(prev.tagName)) {
+          const txt = readTextWithoutButtons(prev);
+          if (txt && txt.length <= 90) {
+            const innerLbl =
+              prev.querySelector('label, .control-label, .form-label, .field-label, span, b, strong') || prev;
+            return { text: txt, labelEl: innerLbl, attrText };
+          }
+        }
+        prev = prev.previousElementSibling;
+      }
+
+      const parent = cur.parentElement;
+      if (parent.querySelectorAll('textarea').length > 1) break;
+
+      const lbl = parent.querySelector('label, .control-label, .form-label, .field-label');
+      if (lbl && !lbl.contains(ta)) {
+        const txt = readTextWithoutButtons(lbl);
+        if (txt && txt.length <= 90) return { text: txt, labelEl: lbl, attrText };
+      }
+
+      cur = parent;
+    }
+
+    // 3. Quét theo vị trí hình học: tìm dòng nhãn nằm sát ngay phía trên ô textarea (0..46px)
+    if (isVisible(ta)) {
+      const rect = ta.getBoundingClientRect();
+      const scope = ta.closest('.card, .panel, .modal, form, td') || ta.parentElement?.parentElement || document.body;
+      const labelCands = Array.from(scope.querySelectorAll('label, span, div, p, b, strong, h4, h5, h6'));
+      let best = null;
+      let bestDist = Infinity;
+
+      for (const node of labelCands) {
+        if (node.contains(ta) || node.closest('button, a.btn, [role="button"], [data-his-af-inline]')) continue;
+        if (node.querySelector('textarea, input, select')) continue;
+        if (!isVisible(node)) continue;
+        const r = node.getBoundingClientRect();
+        const dy = rect.top - r.bottom;
+        if (dy < -6 || dy > 46) continue;
+        if (r.right < rect.left - 10 || r.left > rect.right + 10) continue;
+
+        const txt = readTextWithoutButtons(node);
+        if (!txt || txt.length > 80) continue;
+        const dist = Math.abs(dy) + Math.abs(r.left - rect.left) * 0.15;
+        if (dist < bestDist) {
+          bestDist = dist;
+          best = { text: txt, labelEl: node, attrText };
+        }
+      }
+      if (best) return best;
+    }
+
+    const fallback = cleanFieldHeadingText(extractLabel(ta));
+    return { text: fallback, labelEl: null, attrText };
+  }
+
+  function findTextareaByLabelHints(
+    exactHints = [],
+    partialHints = [],
+    rejectHints = [],
+    { allowReadOnly = false, allowHidden = false } = {}
+  ) {
+    const allNodes = Array.from(document.querySelectorAll('textarea')).filter((el) => {
+      if (!allowReadOnly && (el.disabled || el.readOnly)) return false;
+      if (!allowHidden && !isVisible(el)) return false;
+      return true;
+    });
+
+    const ordered = allowHidden
+      ? [...allNodes.filter((el) => isVisible(el)), ...allNodes.filter((el) => !isVisible(el))]
+      : allNodes;
+
+    let partial = null;
+    for (const el of ordered) {
+      const info = getTextareaLabelInfo(el);
+      const lbl = normViText(info.text);
+      const attr = info.attrText || '';
+      if (!lbl && !attr) continue;
+      if (rejectHints.some((rj) => lbl.includes(rj))) continue;
+
+      if (lbl && exactHints.some((ex) => lbl === ex || lbl.startsWith(`${ex} `))) {
+        return { el, labelEl: info.labelEl, label: info.text };
+      }
+      if (!partial && partialHints.some((kw) => lbl.includes(kw) || attr.includes(kw.replace(/\s+/g, '')))) {
+        partial = { el, labelEl: info.labelEl, label: info.text };
+      }
+    }
+    return partial;
+  }
+
+  function findDischargeTargetFields() {
+    const clinicalHit = findTextareaByLabelHints(
+      ['dau hieu lam sang', 'qua trinh benh ly va dien bien lam sang'],
+      ['dau hieu lam sang', 'tom tat dau hieu lam sang', 'dauhieulamsang'],
+      ['xet nghiem', 'can lam sang']
+    );
+    const paraclinicalHit = findTextareaByLabelHints(
+      ['ket qua xet nghiem, can lam sang', 'ket qua xet nghiem can lam sang', 'ket qua can lam sang'],
+      ['ket qua xet nghiem', 'can lam sang', 'ketquaxetnghiem', 'canlamsang'],
+      ['dien bien', 'phuong phap']
+    );
+    return {
+      clinicalEl: clinicalHit?.el || null,
+      clinicalLabelEl: clinicalHit?.labelEl || null,
+      paraclinicalEl: paraclinicalHit?.el || null
+    };
+  }
+
+  function splitOrderProgress(arg, opts = {}) {
+    const rawText = typeof arg === 'object' && arg !== null ? arg.rawText : arg;
+    const stripAdminIntro =
+      typeof arg === 'object' && arg !== null ? Boolean(arg.stripAdminIntro) : Boolean(opts.stripAdminIntro);
+    const normalizedText = String(rawText || '').replace(/\r\n?/g, '\n').trim();
+    if (!normalizedText) return { clinical: '', paraclinical: '' };
+
+    const CLS_LINE_RE =
+      /^(?:[*•+–—\d.)\s]*)(?:(?:ket\s*qua|kq)\s*(?:xet\s*nghiem|can\s*lam\s*sang|xn|cls|cdha)\b|(?:can\s*lam\s*sang|cls)\s*(?:[:\-–—]|$)|(?:xet\s*nghiem|xn|cdha)\s*[:\-–—])/i;
+    const INLINE_CLS_RE =
+      /(?:^|\n|\.\s+|\s+)([*•+\-–—]*\s*(?:(?:k[eế]t\s*qu[aả]|kq)\s*(?:x[eé]t\s*nghi[eệ]m|c[aậ]n\s*l[aâ]m\s*s[aà]ng|xn|cls|c[đd]ha)\b|(?:c[aậ]n\s*l[aâ]m\s*s[aà]ng|cls|x[eé]t\s*nghi[eệ]m)\s*[:\-–—]))/i;
+
+    const lines = normalizedText.split('\n');
+    let clsLineIdx = -1;
+    for (let i = 0; i < lines.length; i++) {
+      if (CLS_LINE_RE.test(normViText(lines[i]))) {
+        clsLineIdx = i;
+        break;
+      }
+    }
+
+    let clinicalRaw = '';
+    let paraclinical = '';
+
+    if (clsLineIdx >= 0) {
+      clinicalRaw = lines.slice(0, clsLineIdx).join('\n').trim();
+      paraclinical = lines.slice(clsLineIdx).join('\n').trim();
+    } else {
+      const mInline = normalizedText.match(INLINE_CLS_RE);
+      if (mInline && typeof mInline.index === 'number') {
+        const cutAt = mInline.index + mInline[0].indexOf(mInline[1]);
+        clinicalRaw = normalizedText.slice(0, cutAt).trim();
+        paraclinical = normalizedText.slice(cutAt).trim();
+      } else {
+        clinicalRaw = normalizedText;
+      }
+    }
+
+    return { clinical: clinicalRaw, paraclinical };
+  }
+
+  function readOrderProgress(opts = {}) {
+    const allowHidden = Boolean(opts?.includeHidden);
+    const patient = extractPatientIdentity();
+    const all = Array.from(document.querySelectorAll('textarea')).filter(
+      (el) => allowHidden || isVisible(el)
+    );
+    const matched = [];
+
+    for (const el of all) {
+      const info = getTextareaLabelInfo(el);
+      const lbl = normViText(info.text);
+      const attr = info.attrText || '';
+      if (['lam sang', 'xet nghiem', 'can lam sang', 'qua trinh'].some((rj) => lbl.includes(rj))) continue;
+
+      const isOrderField =
+        lbl === 'dien bien benh' ||
+        lbl.startsWith('dien bien benh ') ||
+        lbl.includes('dien bien benh') ||
+        lbl === 'dien bien' ||
+        attr.includes('dienbienbenh') ||
+        attr.includes('dien bien benh');
+      if (!isOrderField) continue;
+
+      const text = (el.value || '').trim();
+      matched.push({ el, text, visible: isVisible(el) });
+    }
+
+    const best =
+      matched.find((m) => m.visible && m.text) ||
+      matched.find((m) => m.text) ||
+      matched.find((m) => m.visible) ||
+      matched[0];
+
+    if (!best) return { found: false, hasField: false, text: '', patient };
+    return { found: Boolean(best.text), hasField: true, text: best.text, patient };
+  }
+
+  function fillFromOrderProgress({ clinical = '', paraclinical = '', appendSnapshot = false } = {}) {
+    const { clinicalEl, paraclinicalEl } = findDischargeTargetFields();
+    if (!clinicalEl && !paraclinicalEl) return { matchedFrame: false };
+
+    const snap = [];
+    let filledClinical = false;
+    let filledParaclinical = false;
+
+    if (clinicalEl && clinical) {
+      snap.push({
+        selector: generateSelector(clinicalEl, 'text'),
+        label: getTextareaLabelInfo(clinicalEl).text || 'Dấu hiệu lâm sàng',
+        type: 'text',
+        value: clinicalEl.value || ''
+      });
+      setNativeValue(clinicalEl, clinical);
+      highlight(clinicalEl, '#10b981', 'Đã đổ Lâm sàng');
+      filledClinical = true;
+    }
+
+    if (paraclinicalEl && paraclinical) {
+      snap.push({
+        selector: generateSelector(paraclinicalEl, 'text'),
+        label: getTextareaLabelInfo(paraclinicalEl).text || 'Kết quả xét nghiệm, cận lâm sàng',
+        type: 'text',
+        value: paraclinicalEl.value || ''
+      });
+      setNativeValue(paraclinicalEl, paraclinical);
+      highlight(paraclinicalEl, '#0ea5e9', 'Đã đổ CLS');
+      filledParaclinical = true;
+    }
+
+    if (snap.length > 0) {
+      lastSnapshot = appendSnapshot && lastSnapshot.length ? [...lastSnapshot, ...snap] : snap;
+    }
+
+    return { matchedFrame: true, filledClinical, filledParaclinical };
+  }
+
+  // Tự ghi nhớ tạm Diễn biến bệnh vào phiên RAM khi bác sĩ mở/sửa trang Y lệnh
+  let orderCacheTimer = null;
+  let lastCachedOrderSig = '';
+
+  function pushOrderCacheNow() {
+    const res = readOrderProgress({ includeHidden: false });
+    if (!res.found || !res.text) return;
+    const patient = res.patient || { code: '', name: '' };
+    if (!patient.code && !patient.name) return;
+
+    const sig = `${patient.code}|${patient.name}|${res.text}`;
+    if (sig === lastCachedOrderSig) return;
+    lastCachedOrderSig = sig;
+
+    try {
+      const p = chrome.runtime.sendMessage({
+        type: 'HIS_CACHE_ORDER_PROGRESS',
+        patient,
+        text: res.text,
+        updatedAt: Date.now()
+      });
+      p?.catch?.(() => {});
+    } catch {}
+  }
+
+  function scheduleOrderCache() {
+    if (orderCacheTimer) clearTimeout(orderCacheTimer);
+    orderCacheTimer = setTimeout(pushOrderCacheNow, 450);
+  }
+
+  // Nút mini "⚡ Lấy từ Y lệnh" gắn gọn ngay cạnh nhãn "Dấu hiệu lâm sàng*"
+  let orderBtnLoggedIn = false;
+  let orderDomTimer = null;
+
+  function ensureInlineOrderPullButton() {
+    document.querySelectorAll('[data-his-af-inline="order-pull"]').forEach((btn) => {
+      if (!orderBtnLoggedIn) btn.remove();
+    });
+    if (!orderBtnLoggedIn) return;
+
+    const { clinicalEl, clinicalLabelEl } = findDischargeTargetFields();
+    if (!clinicalEl) return;
+    if (clinicalEl.dataset.hisOrderBtnMounted === '1' && document.querySelector('[data-his-af-inline="order-pull"]')) {
+      return;
+    }
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.dataset.hisAfInline = 'order-pull';
+    btn.title = 'Tự lấy Diễn biến bệnh từ Y lệnh (cùng bệnh nhân) và tách vào Lâm sàng + CLS';
+    btn.innerHTML =
+      '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:-1px;margin-right:3px;"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg>Lấy từ Y lệnh';
+    Object.assign(btn.style, {
+      display: 'inline-flex',
+      alignItems: 'center',
+      marginLeft: clinicalLabelEl ? '8px' : '0',
+      marginBottom: clinicalLabelEl ? '0' : '4px',
+      padding: '1px 8px',
+      borderRadius: '5px',
+      border: '1px solid rgba(37,99,235,0.32)',
+      background: 'rgba(37,99,235,0.09)',
+      color: '#2563eb',
+      fontSize: '11px',
+      fontWeight: '600',
+      lineHeight: '1.5',
+      cursor: 'pointer',
+      verticalAlign: 'middle'
+    });
+
+    btn.addEventListener('mouseenter', () => {
+      btn.style.background = '#2563eb';
+      btn.style.color = '#fff';
+    });
+    btn.addEventListener('mouseleave', () => {
+      btn.style.background = 'rgba(37,99,235,0.09)';
+      btn.style.color = '#2563eb';
+    });
+    btn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      btn.disabled = true;
+      btn.style.opacity = '0.6';
+      try {
+        chrome.runtime.sendMessage({ type: 'HIS_PULL_FROM_ORDER' }, () => {
+          btn.disabled = false;
+          btn.style.opacity = '1';
+        });
+      } catch {
+        btn.disabled = false;
+        btn.style.opacity = '1';
+      }
+    });
+
+    if (clinicalLabelEl && !clinicalLabelEl.contains(clinicalEl)) {
+      const disp = window.getComputedStyle(clinicalLabelEl).display;
+      if (disp === 'block' && !clinicalLabelEl.querySelector('button, input, select, textarea')) {
+        clinicalLabelEl.appendChild(btn);
+      } else {
+        clinicalLabelEl.insertAdjacentElement('afterend', btn);
+      }
+    } else {
+      clinicalEl.insertAdjacentElement('beforebegin', btn);
+    }
+    clinicalEl.dataset.hisOrderBtnMounted = '1';
+  }
+
+  function scanOrderAutomation() {
+    ensureInlineOrderPullButton();
+    scheduleOrderCache();
+  }
+
+  chrome.storage.local
+    .get(STORAGE_KEYS.auth)
+    .then((d) => {
+      orderBtnLoggedIn = Boolean(d[STORAGE_KEYS.auth]?.uid);
+      scanOrderAutomation();
+    })
+    .catch(() => {});
+
+  const onOrderAuthChange = (changes, area) => {
+    if (area === 'local' && changes[STORAGE_KEYS.auth]) {
+      orderBtnLoggedIn = Boolean(changes[STORAGE_KEYS.auth].newValue?.uid);
+      scanOrderAutomation();
+    }
+  };
+  const onOrderTextareaInput = (e) => {
+    if (e.target?.tagName === 'TEXTAREA') scheduleOrderCache();
+  };
+  const onOrderVisChange = () => {
+    if (document.visibilityState === 'hidden') pushOrderCacheNow();
+  };
+  chrome.storage.onChanged.addListener(onOrderAuthChange);
+  document.addEventListener('input', onOrderTextareaInput, true);
+  document.addEventListener('visibilitychange', onOrderVisChange, true);
+  cleanupTasks.push(
+    () => chrome.storage.onChanged.removeListener(onOrderAuthChange),
+    () => document.removeEventListener('input', onOrderTextareaInput, true),
+    () => document.removeEventListener('visibilitychange', onOrderVisChange, true)
+  );
+  const onOrderPageHide = () => pushOrderCacheNow();
+  const onOrderClick = () => scheduleOrderCache();
+  window.addEventListener('pagehide', onOrderPageHide, true);
+  document.addEventListener('click', onOrderClick, true);
+  const orderPollInterval = setInterval(() => {
+    if (document.visibilityState === 'visible') pushOrderCacheNow();
+  }, 1000);
+  cleanupTasks.push(
+    () => window.removeEventListener('pagehide', onOrderPageHide, true),
+    () => document.removeEventListener('click', onOrderClick, true),
+    () => clearInterval(orderPollInterval)
+  );
+  if (document.body) {
+    const orderDomObserver = new MutationObserver(() => {
+      if (orderDomTimer) clearTimeout(orderDomTimer);
+      orderDomTimer = setTimeout(scanOrderAutomation, 550);
+    });
+    orderDomObserver.observe(document.body, { childList: true, subtree: true });
+    cleanupTasks.push(() => orderDomObserver.disconnect());
+  }
+
+  function destroy() {
+    if (orderCacheTimer) clearTimeout(orderCacheTimer);
+    if (orderDomTimer) clearTimeout(orderDomTimer);
+    stopPicker();
+    applyRecorderState(false);
+    cleanupTasks.forEach((fn) => {
+      try { fn(); } catch {}
+    });
+    cleanupTasks.length = 0;
+    floatHost?.remove();
+    floatHost = null;
+    floatShadow = null;
+    document.querySelectorAll('#__his_autofill_float_host__').forEach((n) => n.remove());
+  }
+
   window.__HIS_AUTOFILL__ = {
-    version: 13,
+    version: 20,
+    destroy,
     autoDetectHisFields,
     showToast,
     setFloatingRunning,
@@ -2999,6 +4325,10 @@
     fillDiagnosis: fillDiagnosisWithHeal,
     fillServices: fillServicesWithHeal,
     fillPrescription: fillPrescriptionWithHeal,
-    stopPrescription
+    stopPrescription,
+    extractPatientIdentity,
+    readOrderProgress,
+    splitOrderProgress,
+    fillFromOrderProgress
   };
 })();

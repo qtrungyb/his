@@ -1480,13 +1480,13 @@ async function executeInAllFrames(action, payload = {}) {
   try {
     checkRes = await chrome.scripting.executeScript({
       target,
-      func: () => window.__HIS_AUTOFILL__?.version === 13
+      func: () => window.__HIS_AUTOFILL__?.version === 20
     });
   } catch {
     target = { tabId: tab.id, allFrames: false };
     checkRes = await chrome.scripting.executeScript({
       target,
-      func: () => window.__HIS_AUTOFILL__?.version === 13
+      func: () => window.__HIS_AUTOFILL__?.version === 20
     });
   }
 
@@ -1679,7 +1679,10 @@ chrome.runtime.onMessage.addListener((msg) => {
     setRunBanner(Boolean(msg.running), msg.msg || 'Đang chạy kịch bản...', 'combo');
     const finishedId = activeComboId || msg.comboId;
     const finishedCombo = finishedId ? combos.find((c) => c.id === finishedId) : null;
-    const canUndoForm = !msg.running && Boolean(finishedCombo?.formId) && (msg.state === 'ok' || msg.state === 'warn');
+    const canUndoForm =
+      !msg.running &&
+      Boolean(finishedCombo?.formId || finishedCombo?.pullOrderProgress) &&
+      (msg.state === 'ok' || msg.state === 'warn');
 
     if (msg.msg) setStatus(msg.msg, msg.state || 'idle', { showUndo: canUndoForm });
 
@@ -1701,7 +1704,10 @@ chrome.runtime.onMessage.addListener((msg) => {
     }
     return;
   }
-
+  if (msg?.type === 'HIS_ORDER_PULL_STATUS') {
+    if (msg.msg) setStatus(msg.msg, msg.state || 'ok', { showUndo: Boolean(msg.showUndo) });
+    return;
+  }
   if (msg?.type === 'HIS_PICKER_RESULT' && pickingState) {
     const { selector, tableSelector, label, fieldType, currentValue } = msg.data || {};
     const state = pickingState;
@@ -2542,6 +2548,9 @@ function buildComboMetaHtml(formObj, icdObj, svcObj, rxObj, combo = null) {
     const n = (rxObj.drugs || []).length;
     parts.push(`<span class="m-pill m-rx" title="Đơn thuốc: ${n} thuốc">${ICONS.typeRx}<span>${n}</span></span>`);
   }
+  if (combo?.pullOrderProgress) {
+    parts.push(`<span class="m-pill m-form" title="Tự lấy Lâm sàng & CLS từ Y lệnh">${ICONS.typeCombo}<span>Y lệnh</span></span>`);
+  }
   if (combo?.sharedBy && inspectingUser) {
     parts.push(`<span class="m-pill m-shared" title="Được cấp bởi ${escapeAttr(combo.sharedBy)}">${ICONS.shareSm}<span>${escapeHtml(combo.sharedBy)}</span></span>`);
   }
@@ -2597,7 +2606,16 @@ async function duplicateComboAsSimilar(combo) {
     rxTemplates.unshift(copy);
   }
 
-  const newCombo = { id: `combo_${ts}`, name: newName, formId, icdId, svcId, rxId, pinned: false };
+  const newCombo = {
+    id: `combo_${ts}`,
+    name: newName,
+    formId,
+    icdId,
+    svcId,
+    rxId,
+    pullOrderProgress: Boolean(combo.pullOrderProgress),
+    pinned: false
+  };
   combos.unshift(newCombo);
 
   await saveLocalStorageSafe({
@@ -2899,7 +2917,22 @@ function openComboPreview(combo) {
     });
     body.appendChild(sec);
   }
-  if (!formObj && !icdObj && !svcObj && !rxObj) {
+  if (combo.pullOrderProgress) {
+    const sec = document.createElement('div');
+    sec.className = 'pv-sec';
+    sec.innerHTML = `
+      <div class="pv-sec-head">
+        <span class="pv-head-lbl m-form">${ICONS.typeCombo}<span>Tự lấy từ Y lệnh</span></span>
+        <span>Cùng bệnh nhân</span>
+      </div>
+      <div class="pv-list">
+        <div>Đổ <strong>Dấu hiệu lâm sàng*</strong> (từ đầu đến trước mốc CLS) &amp; <strong>Kết quả xét nghiệm, CLS*</strong></div>
+      </div>
+    `;
+    body.appendChild(sec);
+  }
+
+  if (!formObj && !icdObj && !svcObj && !rxObj && !combo.pullOrderProgress) {
     body.innerHTML = '<div class="empty-state" style="padding:14px;">Kịch bản này chưa gắn bước nào.</div>';
   }
 
@@ -2943,10 +2976,11 @@ function openComboPreview(combo) {
     b.addEventListener('click', () => {
       const overrides = collectOverrides();
       const willRunForm = (!steps || steps.form !== false) && Boolean(overrides.fields?.length);
+      const willRunOrder = (!steps || steps.order !== false) && Boolean(combo.pullOrderProgress);
       const willRunIcd = (!steps || steps.icd !== false) && Boolean(icdObj);
       const willRunSvc = (!steps || steps.svc !== false) && Boolean(overrides.services?.length);
       const willRunRx = (!steps || steps.rx !== false) && Boolean(overrides.drugs?.length);
-      if (!willRunForm && !willRunIcd && !willRunSvc && !willRunRx) {
+      if (!willRunForm && !willRunOrder && !willRunIcd && !willRunSvc && !willRunRx) {
         return setStatus('Bạn đã bỏ tích toàn bộ mục của bước này.', 'warn');
       }
       $('comboPreviewModal').classList.add('hidden');
@@ -2955,7 +2989,7 @@ function openComboPreview(combo) {
     stepsBox.appendChild(b);
   };
 
-  const countSteps = [formObj, icdObj, svcObj, rxObj].filter(Boolean).length;
+  const countSteps = [formObj, combo.pullOrderProgress, icdObj, svcObj, rxObj].filter(Boolean).length;
   const nonFormParts = [icdObj && 'ICD', svcObj && 'DV', rxObj && 'Thuốc'].filter(Boolean);
 
   if (inspectingUser) {
@@ -2993,12 +3027,15 @@ function openComboPreview(combo) {
   } else {
     if (countSteps > 0) addRunBtn('Chạy trọn gói', 'btn-primary', null);
     if (formObj && nonFormParts.length >= 2) {
-      addRunBtn(nonFormParts.join(' + '), 'btn-soft', { form: false, icd: true, svc: true, rx: true });
+      addRunBtn(nonFormParts.join(' + '), 'btn-soft', { form: false, order: false, icd: true, svc: true, rx: true });
     }
-    if (formObj && countSteps > 1) addRunBtn('Chỉ Biểu mẫu', 'btn-ghost', { form: true, icd: false, svc: false, rx: false });
-    if (icdObj && countSteps > 1) addRunBtn('Chỉ Mã bệnh', 'btn-ghost', { form: false, icd: true, svc: false, rx: false });
-    if (svcObj && countSteps > 1) addRunBtn('Chỉ Dịch vụ', 'btn-ghost', { form: false, icd: false, svc: true, rx: false });
-    if (rxObj && countSteps > 1) addRunBtn('Chỉ Đơn thuốc', 'btn-ghost', { form: false, icd: false, svc: false, rx: true });
+    if (formObj && countSteps > 1) addRunBtn('Chỉ Biểu mẫu', 'btn-ghost', { form: true, order: false, icd: false, svc: false, rx: false });
+    if (combo.pullOrderProgress && countSteps > 1) {
+      addRunBtn('Chỉ Lấy từ Y lệnh', 'btn-ghost', { form: false, order: true, icd: false, svc: false, rx: false });
+    }
+    if (icdObj && countSteps > 1) addRunBtn('Chỉ Mã bệnh', 'btn-ghost', { form: false, order: false, icd: true, svc: false, rx: false });
+    if (svcObj && countSteps > 1) addRunBtn('Chỉ Dịch vụ', 'btn-ghost', { form: false, order: false, icd: false, svc: true, rx: false });
+    if (rxObj && countSteps > 1) addRunBtn('Chỉ Đơn thuốc', 'btn-ghost', { form: false, order: false, icd: false, svc: false, rx: true });
   }
 
   $('comboPreviewModal').classList.remove('hidden');
@@ -3239,6 +3276,7 @@ function openComboEditor(combo = null) {
   populateSelectOptions($('comboSvcSelect'), svcTemplates, combo?.svcId || '', (s) => `${s.name} (${(s.services || []).length} DV)`);
   populateSelectOptions($('comboRxSelect'), rxTemplates, combo?.rxId || '', (r) => `${r.name} (${(r.drugs || []).length} thuốc)`);
   syncComboQuickEditBtns();
+  if ($('comboPullOrder')) $('comboPullOrder').checked = Boolean(combo?.pullOrderProgress);
 
   $('quickToolbar').classList.add('hidden');
   $('comboList').classList.add('hidden');
@@ -3253,7 +3291,8 @@ function openQuickSubEditor(kind) {
     formId: $('comboFormSelect').value,
     icdId: $('comboIcdSelect').value,
     svcId: $('comboSvcSelect').value,
-    rxId: $('comboRxSelect').value
+    rxId: $('comboRxSelect').value,
+    pullOrderProgress: Boolean($('comboPullOrder')?.checked)
   };
 
   closeComboEditor();
@@ -3287,7 +3326,8 @@ function resumeComboAfterSubEdit() {
     formId: draft.formId,
     icdId: draft.icdId,
     svcId: draft.svcId,
-    rxId: draft.rxId
+    rxId: draft.rxId,
+    pullOrderProgress: Boolean(draft.pullOrderProgress)
   });
 }
 
@@ -3304,14 +3344,19 @@ async function handleComboSave() {
   const icdId = $('comboIcdSelect').value;
   const svcId = $('comboSvcSelect').value;
   const rxId = $('comboRxSelect').value;
+  const pullOrderProgress = Boolean($('comboPullOrder')?.checked);
 
   if (!name) return setStatus('Hãy đặt tên cho kịch bản.', 'err');
-  if (!formId && !icdId && !svcId && !rxId) return setStatus('Cần chọn ít nhất 1 bước.', 'err');
+  if (!formId && !icdId && !svcId && !rxId && !pullOrderProgress) {
+    return setStatus('Cần chọn ít nhất 1 bước.', 'err');
+  }
 
   if (editingComboId) {
-    combos = combos.map((c) => (c.id === editingComboId ? { ...c, name, formId, icdId, svcId, rxId } : c));
+    combos = combos.map((c) =>
+      c.id === editingComboId ? { ...c, name, formId, icdId, svcId, rxId, pullOrderProgress } : c
+    );
   } else {
-    combos.unshift({ id: `combo_${Date.now()}`, name, formId, icdId, svcId, rxId, pinned: false });
+    combos.unshift({ id: `combo_${Date.now()}`, name, formId, icdId, svcId, rxId, pullOrderProgress, pinned: false });
   }
 
   await saveCombos();

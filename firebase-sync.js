@@ -472,12 +472,6 @@
     const res = await authedFetch(buildEndpoint({ ...cfg, workspace: ws }), { method: 'DELETE' }, cfg, explicitToken);
     if (!res.ok) throw new Error(`Firebase DELETE lỗi (${res.status})`);
   }
-  async function deleteWorkspace(workspace, cfg, explicitToken = '') {
-    const ws = sanitizeWorkspace(workspace);
-    if (!ws) return;
-    const res = await authedFetch(buildEndpoint({ ...cfg, workspace: ws }), { method: 'DELETE' }, cfg, explicitToken);
-    if (!res.ok) throw new Error(`Firebase DELETE lỗi (${res.status})`);
-  }
 
   // Đọc nhanh danh sách kịch bản trong kho riêng của 1 người dùng
   async function fetchUserCombos(targetUser, cfg) {
@@ -626,6 +620,7 @@
         icdId,
         svcId,
         rxId,
+        pullOrderProgress: Boolean(combo.pullOrderProgress),
         pinned: prevCombo ? Boolean(prevCombo.pinned) : Boolean(combo.pinned),
         sharedBy,
         sharedAt
