@@ -120,13 +120,13 @@ async function ensureContentScript(tabId) {
   try {
     checkRes = await chrome.scripting.executeScript({
       target,
-      func: () => window.__HIS_AUTOFILL__?.version === 20
+      func: () => window.__HIS_AUTOFILL__?.version === 25
     });
   } catch {
     target = { tabId, allFrames: false };
     checkRes = await chrome.scripting.executeScript({
       target,
-      func: () => window.__HIS_AUTOFILL__?.version === 20
+      func: () => window.__HIS_AUTOFILL__?.version === 25
     });
   }
 
@@ -308,15 +308,6 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
   } catch {}
 });
 
-chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
-  if (changeInfo.status !== 'complete' || !tab?.url) return;
-  try {
-    const origin = new URL(tab.url).origin;
-    if (knownHisOrigins.has(origin)) {
-      ensureContentScript(tabId).catch(() => {});
-    }
-  } catch {}
-});
 async function getTabPatientIdentity(tabId) {
   try {
     const res = await execAllFrames(tabId, 'extractPatientIdentity');
@@ -330,7 +321,214 @@ async function getTabPatientIdentity(tabId) {
     return { code: '', name: '' };
   }
 }
+// =========================================================================
+// KÊ LẠI ĐƠN CŨ 1 CHẠM CHO BỆNH NHÂN MẠN TÍNH (RAM SESSION — KHÓA ĐÚNG BN)
+// =========================================================================
 
+const PREV_RX_SESSION_KEY = 'his_af_prev_rx_session_v1';
+let memoryPrevRxCache = [];
+
+function isSameChronicPatient(a, b) {
+  const ba = String(a?.bhyt || '').trim().toUpperCase();
+  const bb = String(b?.bhyt || '').trim().toUpperCase();
+  if (ba && bb) return ba === bb;
+
+  const na = normPatientName(a?.name);
+  const nb = normPatientName(b?.name);
+  if (na && nb) {
+    if (na !== nb) return false;
+    const da = String(a?.dob || '').trim();
+    const db = String(b?.dob || '').trim();
+    if (da && db) return da === db;
+    return true;
+  }
+
+  const ca = String(a?.code || '').trim();
+  const cb = String(b?.code || '').trim();
+  if (ca && cb) return ca === cb;
+  return false;
+}
+
+async function getPrevRxCacheList() {
+  try {
+    if (chrome.storage?.session) {
+      const data = await chrome.storage.session.get(PREV_RX_SESSION_KEY);
+      if (Array.isArray(data[PREV_RX_SESSION_KEY])) return data[PREV_RX_SESSION_KEY];
+    }
+  } catch {}
+  return memoryPrevRxCache;
+}
+
+async function savePrevRxCacheEntry(entry) {
+  if (!Array.isArray(entry?.drugs) || !entry.drugs.length) return [];
+  const list = await getPrevRxCacheList();
+  const hasId = Boolean(entry.patient?.bhyt || entry.patient?.name || entry.patient?.code);
+  const filtered = hasId ? list.filter((item) => !isSameChronicPatient(item.patient, entry.patient)) : list;
+  const next = [{ id: `prx_${Date.now()}`, ...entry }, ...filtered].slice(0, 20);
+  memoryPrevRxCache = next;
+  try {
+    if (chrome.storage?.session) {
+      await chrome.storage.session.set({ [PREV_RX_SESSION_KEY]: next });
+    }
+  } catch {}
+  chrome.runtime.sendMessage({ type: 'HIS_PREV_RX_UPDATED' }).catch(() => {});
+  const allTabs = await chrome.tabs.query({}).catch(() => []);
+  allTabs.forEach((t) => {
+    if (t.id) chrome.tabs.sendMessage(t.id, { type: 'HIS_PREV_RX_UPDATED' }).catch(() => {});
+  });
+  return next;
+}
+
+async function clearPrevRxEntry(entryId = null) {
+  const list = await getPrevRxCacheList();
+  const next = entryId ? list.filter((x) => x.id !== entryId) : [];
+  memoryPrevRxCache = next;
+  try {
+    if (chrome.storage?.session) {
+      await chrome.storage.session.set({ [PREV_RX_SESSION_KEY]: next });
+    }
+  } catch {}
+  chrome.runtime.sendMessage({ type: 'HIS_PREV_RX_UPDATED' }).catch(() => {});
+  const allTabs = await chrome.tabs.query({}).catch(() => []);
+  allTabs.forEach((t) => {
+    if (t.id) chrome.tabs.sendMessage(t.id, { type: 'HIS_PREV_RX_UPDATED' }).catch(() => {});
+  });
+}
+
+async function getTabFullPatientIdentity(tabId) {
+  try {
+    const res = await execAllFrames(tabId, 'extractPatientIdentity');
+    const merged = { code: '', name: '', bhyt: '', dob: '' };
+    res.forEach((p) => {
+      if (!merged.code && p?.code) merged.code = p.code;
+      if (!merged.name && p?.name) merged.name = p.name;
+      if (!merged.bhyt && p?.bhyt) merged.bhyt = p.bhyt;
+      if (!merged.dob && p?.dob) merged.dob = p.dob;
+    });
+    return merged;
+  } catch {
+    return { code: '', name: '', bhyt: '', dob: '' };
+  }
+}
+
+async function runPrevRxOnTab(tabId, { entryId = null, customDrugs = null, customLoiDan = null } = {}) {
+  if (!tabId) return { ok: false, msg: 'Không xác định được tab HIS.' };
+  if (activeRuns.has(tabId)) return { ok: false, msg: 'Đang có thao tác khác chạy trên tab này.' };
+
+  const data = await chrome.storage.local.get([STORAGE_KEYS.auth, STORAGE_KEYS.rxMap, STORAGE_KEYS.comboConfig]);
+  if (!data[STORAGE_KEYS.auth]?.uid) {
+    const msg = 'Vui lòng đăng nhập HIS Auto-Fill để sử dụng.';
+    await showPageToast(tabId, msg, '#d97706');
+    return { ok: false, msg };
+  }
+
+  const list = await getPrevRxCacheList();
+  const targetPatient = await getTabFullPatientIdentity(tabId);
+  const hasTargetId = Boolean(targetPatient.bhyt || targetPatient.name || targetPatient.code);
+
+  let entry = null;
+  if (entryId) {
+    entry = list.find((x) => x.id === entryId) || null;
+  } else if (hasTargetId) {
+    entry = list.find((x) => isSameChronicPatient(x.patient, targetPatient)) || null;
+  } else {
+    entry = list[0] || null;
+  }
+
+  if (!entry) {
+    const msg = hasTargetId
+      ? `Chưa chép đơn cũ của ${formatPatientTag(targetPatient)}. Hãy mở lịch sử đơn thuốc và bấm "Chép đơn cũ".`
+      : 'Chưa có đơn cũ nào trong bộ nhớ tạm.';
+    await showPageToast(tabId, msg, '#d97706');
+    return { ok: false, msg };
+  }
+
+  const hasEntryId = Boolean(entry.patient?.bhyt || entry.patient?.name || entry.patient?.code);
+  if (hasTargetId && hasEntryId && !isSameChronicPatient(entry.patient, targetPatient)) {
+    const msg = `Chặn kê nhầm! Đơn cũ là của ${formatPatientTag(entry.patient)} ≠ ${formatPatientTag(targetPatient)}.`;
+    await showPageToast(tabId, msg, '#dc2626');
+    broadcastComboState({ running: false, msg, state: 'err' });
+    return { ok: false, msg };
+  }
+
+  const drugs = Array.isArray(customDrugs) && customDrugs.length ? customDrugs : entry.drugs;
+  const loiDan = customLoiDan !== null ? customLoiDan : entry.loiDan || '';
+  let rxMap = data[STORAGE_KEYS.rxMap] || {};
+  const comboConfig = { rxTabBtn: '', tabDelayMs: 600, ...(data[STORAGE_KEYS.comboConfig] || {}) };
+
+  const runState = { aborted: false };
+  activeRuns.set(tabId, runState);
+
+  try {
+    const prog = `Đang kê lại đơn cũ (${drugs.length} thuốc)...`;
+    broadcastComboState({ running: true, msg: prog, state: 'idle' });
+    await notifyFloatingRunState(tabId, true, prog);
+
+    if (comboConfig.rxTabBtn) {
+      const rxVisible = rxMap.thuoc ? await isSelectorVisibleAllFrames(tabId, rxMap.thuoc) : false;
+      if (!rxVisible) {
+        await clickSelectorAllFrames(tabId, comboConfig.rxTabBtn);
+        await sleep(Math.max(150, Number(comboConfig.tabDelayMs) || 600));
+      }
+    }
+
+    if (runState.aborted) {
+      const msg = 'Đã dừng kê lại đơn cũ.';
+      await showPageToast(tabId, msg, '#d97706');
+      broadcastComboState({ running: false, msg, state: 'warn' });
+      return { ok: false, msg };
+    }
+
+    const res = await execAllFrames(tabId, 'fillPrescription', {
+      map: rxMap,
+      drugs,
+      loiDan,
+      skipExisting: true
+    });
+    const activeFrame = res.find((r) => r.matchedFrame);
+
+    if (activeFrame?.healedRxMap) {
+      rxMap = { ...rxMap, ...activeFrame.healedRxMap };
+      await chrome.storage.local.set({ [STORAGE_KEYS.rxMap]: rxMap });
+    }
+
+    if (!activeFrame) {
+      const msg = 'Không thấy khung Kê đơn trên màn hình HIS này.';
+      await showPageToast(tabId, msg, '#dc2626');
+      broadcastComboState({ running: false, msg, state: 'err' });
+      return { ok: false, msg };
+    }
+
+    const { success, skipped = 0, total, failed = [], aborted } = activeFrame;
+    const skipTxt = skipped > 0 ? ` (bỏ trùng ${skipped})` : '';
+    let finalMsg = '';
+    let finalState = 'ok';
+
+    if (aborted) {
+      finalMsg = `Đã dừng kê lại đơn cũ (${success}/${total} thuốc${skipTxt}).`;
+      finalState = 'warn';
+    } else if (failed.length > 0) {
+      finalMsg = `Kê lại ${success}/${total} thuốc${skipTxt} — Thiếu: ${failed[0]}`;
+      finalState = 'warn';
+    } else if (success === 0 && skipped > 0) {
+      finalMsg = `Tất cả ${skipped}/${total} thuốc trong đơn cũ đã có sẵn trên toa.`;
+    } else {
+      finalMsg = `Đã kê lại ${success}/${total} thuốc từ đơn cũ${skipTxt}.`;
+    }
+
+    await showPageToast(tabId, finalMsg, finalState === 'ok' ? '#059669' : '#d97706');
+    broadcastComboState({ running: false, msg: finalMsg, state: finalState });
+    return { ok: finalState === 'ok', msg: finalMsg };
+  } catch (err) {
+    const errMsg = err?.message || 'Lỗi khi kê lại đơn cũ.';
+    await showPageToast(tabId, errMsg, '#dc2626');
+    broadcastComboState({ running: false, msg: errMsg, state: 'err' });
+    return { ok: false, msg: errMsg };
+  } finally {
+    activeRuns.delete(tabId);
+    await notifyFloatingRunState(tabId, false, '');
+  }
+}
 async function pullOrderToTab(tabId, { silentToast = false, appendSnapshot = false } = {}) {
   const curTab = await chrome.tabs.get(tabId).catch(() => null);
   if (!curTab?.id) return { ok: false, state: 'err', shortMsg: 'Lỗi tab HIS', msg: 'Không xác định được tab HIS.' };
@@ -801,6 +999,110 @@ if (msg?.type === 'HIS_CACHE_ORDER_PROGRESS') {
       }
       const res = await pullOrderToTab(tabId, { silentToast: false, appendSnapshot: false });
       sendResponse(res);
+    })();
+    return true;
+  }
+  if (msg?.type === 'HIS_CACHE_PREV_RX') {
+    (async () => {
+      if (sender.tab?.url) rememberHisOrigin(sender.tab.url);
+      let patient = msg.patient || {};
+      if (sender.tab?.id && (!patient.name || !patient.bhyt)) {
+        const merged = await getTabFullPatientIdentity(sender.tab.id);
+        patient = {
+          code: patient.code || merged.code || '',
+          name: patient.name || merged.name || '',
+          bhyt: patient.bhyt || merged.bhyt || '',
+          dob: patient.dob || merged.dob || ''
+        };
+      }
+      await savePrevRxCacheEntry({
+        patient,
+        drugs: Array.isArray(msg.drugs) ? msg.drugs : [],
+        loiDan: msg.loiDan || '',
+        updatedAt: msg.updatedAt || Date.now()
+      });
+      sendResponse({ ok: true, patient });
+    })();
+    return true;
+  }
+  if (msg?.type === 'HIS_CAPTURE_PREV_RX') {
+    (async () => {
+      let tabId = msg.tabId || sender.tab?.id;
+      if (!tabId) {
+        const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+        tabId = tab?.id;
+      }
+      if (!tabId) return sendResponse({ ok: false, msg: 'Không xác định được tab HIS.' });
+      try {
+        const tab = await chrome.tabs.get(tabId).catch(() => null);
+        if (tab?.url) rememberHisOrigin(tab.url);
+        const data = await chrome.storage.local.get(STORAGE_KEYS.rxMap);
+        const rxMap = data[STORAGE_KEYS.rxMap] || {};
+        const frames = await execAllFrames(tabId, 'capturePrescription', { map: rxMap, silent: false });
+        const hit = frames.find((r) => r?.matchedFrame && r.drugs?.length > 0);
+        if (!hit) {
+          const totalTbl = frames.reduce((s, r) => s + (r?.debugTables || 0), 0);
+          const headSample = frames.flatMap((r) => r?.debugHeads || []).filter(Boolean)[0] || '';
+          const dbg = totalTbl ? ` (${totalTbl} bảng: ${headSample.slice(0, 60)})` : ' (0 thẻ table)';
+          const msgTxt = `Chưa thấy bảng thuốc nào có dữ liệu trên màn hình HIS này${dbg}.`;
+          await showPageToast(tabId, msgTxt, '#d97706');
+          return sendResponse({ ok: false, msg: msgTxt });
+        }
+        const patient = await getTabFullPatientIdentity(tabId);
+        await savePrevRxCacheEntry({
+          patient,
+          drugs: hit.drugs,
+          loiDan: hit.loiDan || '',
+          updatedAt: Date.now()
+        });
+        const okMsg = `Đã chép đơn cũ (${hit.drugs.length} thuốc) của ${formatPatientTag(patient)}.`;
+        await showPageToast(tabId, okMsg, '#059669');
+        sendResponse({ ok: true, count: hit.drugs.length, patient, msg: okMsg });
+      } catch (err) {
+        sendResponse({ ok: false, msg: err?.message || 'Lỗi khi chép đơn thuốc trên HIS.' });
+      }
+    })();
+    return true;
+  }
+  if (msg?.type === 'HIS_GET_PREV_RX') {
+    (async () => {
+      const list = await getPrevRxCacheList();
+      let tabId = msg.tabId || sender.tab?.id;
+      if (!tabId) {
+        const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+        tabId = tab?.id;
+      }
+      const patient = tabId ? await getTabFullPatientIdentity(tabId) : { code: '', name: '', bhyt: '', dob: '' };
+      const hasId = Boolean(patient.bhyt || patient.name || patient.code);
+      const matched = hasId
+        ? list.find((x) => isSameChronicPatient(x.patient, patient)) || null
+        : list[0] || null;
+      sendResponse({ ok: true, matched, latest: list[0] || null, patient, count: list.length });
+    })();
+    return true;
+  }
+
+  if (msg?.type === 'HIS_RUN_PREV_RX') {
+    (async () => {
+      let tabId = msg.tabId || sender.tab?.id;
+      if (!tabId) {
+        const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+        tabId = tab?.id;
+      }
+      const res = await runPrevRxOnTab(tabId, {
+        entryId: msg.entryId || null,
+        customDrugs: msg.customDrugs || null,
+        customLoiDan: msg.customLoiDan !== undefined ? msg.customLoiDan : null
+      });
+      sendResponse(res);
+    })();
+    return true;
+  }
+
+  if (msg?.type === 'HIS_CLEAR_PREV_RX') {
+    (async () => {
+      await clearPrevRxEntry(msg.entryId || null);
+      sendResponse({ ok: true });
     })();
     return true;
   }

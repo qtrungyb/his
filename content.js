@@ -1,5 +1,5 @@
 (() => {
-  if (window.__HIS_AUTOFILL__?.version === 20) return;
+  if (window.__HIS_AUTOFILL__?.version === 25) return;
   try { window.__HIS_AUTOFILL__?.destroy?.(); } catch {}
   try { window.__HIS_AUTOFILL__?.stopPicker?.(); } catch {}
   document.querySelectorAll('#__his_autofill_float_host__').forEach((n) => n.remove());
@@ -1006,80 +1006,179 @@
     return cell.textContent.replace(/\s+/g, ' ').trim();
   }
 
-  function detectPrescriptionTableColumns(table) {
-    const headerRow =
-      table.querySelector('thead tr:last-child') ||
-      table.querySelector('thead tr') ||
-      table.querySelector('tr');
-    if (!headerRow) return null;
-
-    const headers = Array.from(headerRow.children).map((th) => normalize(th.textContent));
+  function parsePrescriptionHeaderRow(tr) {
+    if (!tr || !tr.children?.length) return null;
+    const headers = Array.from(tr.children).map((cell) => normViText(cell.textContent));
     const cols = {};
 
     headers.forEach((h, idx) => {
       if (!h) return;
-      if (cols.kho === undefined && (h === 'kho' || h.includes('kho thuốc') || h.includes('kho cấp') || h.includes('tên kho'))) {
+      if (cols.kho === undefined && (h === 'kho' || h.includes('kho thuoc') || h.includes('kho cap') || h.includes('ten kho'))) {
         cols.kho = idx;
-      } else if (cols.maThuoc === undefined && (h === 'mã' || h.includes('mã thuốc') || h.includes('mã vt') || h.includes('mã hàng'))) {
+      } else if (cols.maThuoc === undefined && (h === 'ma' || h.includes('ma thuoc') || h.includes('ma duoc') || h.includes('ma vt') || h.includes('ma hang'))) {
         cols.maThuoc = idx;
-      } else if (cols.tenThuoc === undefined && (h.includes('tên thuốc') || h === 'thuốc' || h.includes('tên hàng') || h.includes('vật tư'))) {
+      } else if (
+        cols.tenThuoc === undefined &&
+        (h.includes('ten thuoc') ||
+          h.includes('ten duoc') ||
+          h.includes('hoat chat') ||
+          h.includes('ten hang') ||
+          h.includes('vat tu') ||
+          h.includes('biet duoc') ||
+          ((h.includes('thuoc') || h.includes('duoc')) &&
+            !h.includes('kho') &&
+            !h.includes('ma') &&
+            !h.includes('nhom') &&
+            !h.includes('loai') &&
+            !h.includes('lieu')))
+      ) {
         cols.tenThuoc = idx;
-      } else if (cols.soLuong === undefined && (h === 'sl' || h.includes('số lượng') || h.includes('sl cấp') || h.includes('sl kê'))) {
+      } else if (
+        cols.soLuong === undefined &&
+        (h === 'sl' || /^sl[\s./]/.test(h) || h.includes('so luong') || h.includes('s.luong') || h.includes('sl cap') || h.includes('sl ke') || h.includes('sl linh'))
+      ) {
         cols.soLuong = idx;
-      } else if (cols.lieuLan === undefined && (h.includes('liều/lần') || h.includes('sl/lần') || h.includes('liều lần'))) {
+      } else if (cols.lieuLan === undefined && (h.includes('lieu/lan') || h.includes('sl/lan') || h.includes('lieu lan'))) {
         cols.lieuLan = idx;
-      } else if (cols.soLan === undefined && (h.includes('số lần') || h.includes('lần/ngày'))) {
+      } else if (cols.soLan === undefined && (h.includes('so lan') || h.includes('lan/ngay'))) {
         cols.soLan = idx;
-      } else if (cols.soNgay === undefined && (h.includes('số ngày') || h === 'ngày')) {
+      } else if (cols.soNgay === undefined && (h.includes('so ngay') || h === 'ngay')) {
         cols.soNgay = idx;
-      } else if (cols.lieuDung === undefined && (h.includes('liều dùng') || h.includes('hướng dẫn'))) {
+      } else if (cols.lieuDung === undefined && (h.includes('lieu dung') || h.includes('huong dan') || h.includes('su dung'))) {
         cols.lieuDung = idx;
-      } else if (cols.cachDung === undefined && (h.includes('cách dùng') || h.includes('đường dùng'))) {
+      } else if (h.includes('cach dung')) {
         cols.cachDung = idx;
+      } else if (cols.cachDung === undefined && h.includes('duong dung')) {
+        cols.cachDung = idx;
+      } else if (cols.donVi === undefined && (h === 'dvt' || h.includes('don vi'))) {
+        cols.donVi = idx;
       }
     });
 
     const hasDrugCol = cols.maThuoc !== undefined || cols.tenThuoc !== undefined;
-    const hasMetaCol = cols.soLuong !== undefined || cols.lieuDung !== undefined || cols.cachDung !== undefined;
-    return hasDrugCol && hasMetaCol ? { cols, headerRow } : null;
+    const hasMetaCol =
+      cols.soLuong !== undefined ||
+      cols.lieuDung !== undefined ||
+      cols.cachDung !== undefined ||
+      cols.donVi !== undefined;
+    return hasDrugCol && hasMetaCol ? { cols, headerRow: tr } : null;
+  }
+
+  function detectPrescriptionTableColumns(table) {
+    if (!table) return null;
+
+    // 1. Quét toàn bộ các hàng trong <thead> (tránh bỏ sót nếu thead có hàng lọc/ẩn ở cuối)
+    const theadRows = Array.from(table.querySelectorAll(':scope > thead > tr'));
+    for (const tr of theadRows) {
+      const hit = parsePrescriptionHeaderRow(tr);
+      if (hit) return { ...hit, anchorTable: table };
+    }
+
+    // 2. Quét 3 hàng đầu của bảng (trường hợp tiêu đề nằm trong <tbody> hoặc không có <thead>)
+    const firstRows = Array.from(table.rows || []).slice(0, 3);
+    for (const tr of firstRows) {
+      const hit = parsePrescriptionHeaderRow(tr);
+      if (hit) return { ...hit, anchorTable: table };
+    }
+
+    // 3. Trường hợp tách 2 thẻ <table> riêng (bảng header cố định ở trên + bảng dữ liệu cuộn ở dưới)
+    let cur = table;
+    for (let depth = 0; depth < 3 && cur?.parentElement && cur.parentElement !== document.body; depth++) {
+      let prev = cur.previousElementSibling;
+      let steps = 0;
+      while (prev && steps < 4) {
+        const candTables = prev.tagName === 'TABLE' ? [prev] : Array.from(prev.querySelectorAll('table'));
+        for (const ht of candTables) {
+          if (ht === table) continue;
+          const hRows = [
+            ...Array.from(ht.querySelectorAll(':scope > thead > tr')),
+            ...Array.from(ht.rows || []).slice(0, 2)
+          ];
+          for (const tr of hRows) {
+            const hit = parsePrescriptionHeaderRow(tr);
+            if (hit) return { cols: hit.cols, headerRow: null, anchorTable: ht };
+          }
+        }
+        prev = prev.previousElementSibling;
+        steps++;
+      }
+      cur = cur.parentElement;
+    }
+
+    return null;
+  }
+
+  function extractDrugsFromTable(targetTable, detected, fallbackKho = '') {
+    if (!targetTable || !detected) return [];
+    const { cols, headerRow } = detected;
+
+    let rows = targetTable.tBodies?.length
+      ? Array.from(targetTable.tBodies).flatMap((tb) => Array.from(tb.rows))
+      : Array.from(targetTable.rows || []);
+    if (headerRow) rows = rows.filter((tr) => tr !== headerRow);
+
+    const drugs = [];
+    const cleanNum = (s) => (String(s || '').match(/[\d.,]+/)?.[0] || String(s || '')).trim();
+
+    for (const tr of rows) {
+      if (!isVisible(tr)) continue;
+      if (tr.querySelector('th') && !tr.querySelector('td')) continue;
+      const cells = Array.from(tr.cells);
+      if (cells.length < 2) continue;
+
+      const ma = cols.maThuoc !== undefined ? getCellText(cells[cols.maThuoc]) : '';
+      const ten = cols.tenThuoc !== undefined ? getCellText(cells[cols.tenThuoc]) : '';
+      const thuoc = ma || ten;
+      const normThuoc = normViText(thuoc);
+
+      if (
+        !thuoc ||
+        normThuoc.includes('tong cong') ||
+        normThuoc.includes('thanh tien') ||
+        normThuoc.includes('khong co du lieu') ||
+        normThuoc.startsWith('ten duoc') ||
+        normThuoc.startsWith('ten thuoc')
+      ) {
+        continue;
+      }
+
+      const rawSl = cols.soLuong !== undefined ? getCellText(cells[cols.soLuong]) : '';
+      const rawLieuDung = cols.lieuDung !== undefined ? getCellText(cells[cols.lieuDung]) : '';
+      const cleanLieuDung = rawLieuDung.replace(/\s*\[[^\]]*\/ng[aà]y\]\s*$/i, '').trim();
+
+      let lieuLan = cols.lieuLan !== undefined ? cleanNum(getCellText(cells[cols.lieuLan])) : '';
+      let soLan = cols.soLan !== undefined ? cleanNum(getCellText(cells[cols.soLan])) : '';
+      let soNgay = cols.soNgay !== undefined ? cleanNum(getCellText(cells[cols.soNgay])) : '';
+
+      if (!lieuLan && rawLieuDung) {
+        const mLl = rawLieuDung.match(/(\d+(?:[.,]\d+)?)\s*[^\d\s*/]{1,15}\s*\/\s*l[aầ]n/i);
+        if (mLl) lieuLan = mLl[1].trim();
+      }
+      if (!soLan && rawLieuDung) {
+        const mLan = rawLieuDung.match(/(\d+(?:[.,]\d+)?)\s*l[aầ]n\s*\/\s*ng[aà]y/i);
+        if (mLan) soLan = mLan[1].trim();
+      }
+      if (!soNgay && rawLieuDung) {
+        const mNgay = rawLieuDung.match(/(\d+(?:[.,]\d+)?)\s*ng[aà]y\b/i);
+        if (mNgay) soNgay = mNgay[1].trim();
+      }
+
+      drugs.push({
+        kho: (cols.kho !== undefined ? getCellText(cells[cols.kho]) : '') || fallbackKho,
+        thuoc,
+        tenThuoc: ten && ten !== thuoc ? ten : '',
+        soLuong: cleanNum(rawSl),
+        lieuLan,
+        soLan,
+        soNgay,
+        lieuDung: cleanLieuDung,
+        cachDung: cols.cachDung !== undefined ? getCellText(cells[cols.cachDung]) : ''
+      });
+    }
+    return drugs;
   }
 
   function capturePrescription({ map = {}, silent = false }) {
-    let targetTable = null;
-    let detected = null;
-
-    if (map.rxTable) {
-      try {
-        const el = document.querySelector(map.rxTable);
-        targetTable = el?.tagName === 'TABLE' ? el : el?.closest('table') || el?.querySelector('table');
-        if (targetTable) detected = detectPrescriptionTableColumns(targetTable);
-      } catch {}
-    }
-
-    if (!targetTable) {
-      const visibleTables = Array.from(document.querySelectorAll('table')).filter((t) => {
-        if (!isVisible(t)) return false;
-        if (t.closest('.select2-container, .select2-dropdown, #select2-drop')) return false;
-        return true;
-      });
-
-      for (const tbl of visibleTables) {
-        const info = detectPrescriptionTableColumns(tbl);
-        if (info) {
-          targetTable = tbl;
-          detected = info;
-          break;
-        }
-      }
-    }
-
-    if (!targetTable || !detected) return { matchedFrame: false };
-
-    const { cols, headerRow } = detected;
-    const rows = targetTable.tBodies?.length
-      ? Array.from(targetTable.tBodies).flatMap((tb) => Array.from(tb.rows))
-      : Array.from(targetTable.querySelectorAll('tr')).filter((tr) => tr !== headerRow);
-
     let fallbackKho = '';
     if (map.kho) {
       const khoEl = document.querySelector(map.kho);
@@ -1089,35 +1188,51 @@
       }
     }
 
-    const drugs = [];
-    for (const tr of rows) {
-      if (!isVisible(tr)) continue;
-      const cells = Array.from(tr.cells);
-      if (cells.length < 2) continue;
+    let targetTable = null;
+    let drugs = [];
 
-      const ma = cols.maThuoc !== undefined ? getCellText(cells[cols.maThuoc]) : '';
-      const ten = cols.tenThuoc !== undefined ? getCellText(cells[cols.tenThuoc]) : '';
-      const thuoc = ma || ten;
-      const normThuoc = normalize(thuoc);
+    const tryTable = (tbl) => {
+      if (!tbl || !isVisible(tbl)) return false;
+      const info = detectPrescriptionTableColumns(tbl);
+      if (!info) return false;
+      const list = extractDrugsFromTable(tbl, info, fallbackKho);
+      if (!list.length) return false;
+      targetTable = tbl;
+      drugs = list;
+      return true;
+    };
 
-      if (!thuoc || normThuoc.includes('tổng cộng') || normThuoc.includes('thành tiền') || normThuoc.includes('không có dữ liệu')) {
-        continue;
-      }
+    if (map.rxTable) {
+      try {
+        const el = document.querySelector(map.rxTable);
+        const mappedTbl = el?.tagName === 'TABLE' ? el : el?.closest('table') || el?.querySelector('table');
+        if (mappedTbl) tryTable(mappedTbl);
+      } catch {}
+    }
 
-      const rawSl = cols.soLuong !== undefined ? getCellText(cells[cols.soLuong]) : '';
-      const cleanNum = (s) => (s.match(/[\d.,]+/)?.[0] || s).trim();
-
-      drugs.push({
-        kho: (cols.kho !== undefined ? getCellText(cells[cols.kho]) : '') || fallbackKho,
-        thuoc,
-        tenThuoc: ten && ten !== thuoc ? ten : '',
-        soLuong: cleanNum(rawSl),
-        lieuLan: cols.lieuLan !== undefined ? cleanNum(getCellText(cells[cols.lieuLan])) : '',
-        soLan: cols.soLan !== undefined ? cleanNum(getCellText(cells[cols.soLan])) : '',
-        soNgay: cols.soNgay !== undefined ? cleanNum(getCellText(cells[cols.soNgay])) : '',
-        lieuDung: cols.lieuDung !== undefined ? getCellText(cells[cols.lieuDung]) : '',
-        cachDung: cols.cachDung !== undefined ? getCellText(cells[cols.cachDung]) : ''
+    if (!drugs.length) {
+      const visibleTables = Array.from(document.querySelectorAll('table')).filter((t) => {
+        if (!isVisible(t)) return false;
+        if (t.closest('.select2-container, .select2-dropdown, #select2-drop')) return false;
+        return true;
       });
+      for (const tbl of visibleTables) {
+        if (tryTable(tbl)) break;
+      }
+    }
+
+    if (!targetTable || !drugs.length) {
+      const visTables = Array.from(document.querySelectorAll('table')).filter(
+        (t) => isVisible(t) && !t.closest('.select2-container, .select2-dropdown, #select2-drop')
+      );
+      const sampleHeads = visTables
+        .map((t) => {
+          const r = t.querySelector('thead tr, tr');
+          return r ? Array.from(r.children).slice(0, 6).map((c) => cleanLabel(c.textContent)).filter(Boolean).join('|') : '';
+        })
+        .filter(Boolean)
+        .slice(0, 2);
+      return { matchedFrame: false, debugTables: visTables.length, debugHeads: sampleHeads };
     }
 
     let loiDan = '';
@@ -1257,9 +1372,12 @@
 
       if (rxAborted) break;
 
-      const okThuoc = await selectHisDropdown(map.thuoc, d.thuoc);
+      let okThuoc = await selectHisDropdown(map.thuoc, d.thuoc);
+      if (!okThuoc && d.tenThuoc && d.tenThuoc !== d.thuoc) {
+        okThuoc = await selectHisDropdown(map.thuoc, d.tenThuoc);
+      }
       if (!okThuoc) {
-        failed.push(`Thuốc #${i + 1}: không tìm thấy "${d.thuoc}"`);
+        failed.push(`Thuốc #${i + 1}: không tìm thấy "${d.tenThuoc || d.thuoc}"`);
         continue;
       }
       await sleep(400);
@@ -3141,6 +3259,7 @@
       recState.svcMap = data[STORAGE_KEYS.svcMap] || {};
       recState.rxMap = data[STORAGE_KEYS.rxMap] || {};
       applyRecorderState(Boolean(data[STORAGE_KEYS.recSession]?.active));
+      if (orderBtnLoggedIn) scanOrderAutomation();
     } catch {}
   }
 
@@ -3669,7 +3788,7 @@
         const has = kw.length <= 3 ? new RegExp(`(?:^|\\b)${kw}(?:\\b|$)`).test(headText) : headText.includes(kw);
         if (has) rxMatched++;
       });
-      if (rxMatched >= 2 && (headText.includes('thuoc') || headText.includes('hoat chat'))) {
+      if (rxMatched >= 2 && (headText.includes('thuoc') || headText.includes('duoc') || headText.includes('hoat chat'))) {
         const selector = buildAutoSelector(tbl);
         if (selector) recordBest('rx', 'rxTable', { selector, score: 40 + rxMatched * 15, badge: 'Bảng Toa cấp', visualEl: tbl, el: tbl });
         return;
@@ -3857,7 +3976,15 @@
       }
     }
 
-    return { code, name };
+    const mBhyt = text.match(/\bBHYT\s*[:\-]?\s*([A-Z]{2}\d{13})\b/i) || text.match(/\b([A-Z]{2}\d{13})\b/);
+    const bhyt = mBhyt ? mBhyt[1].toUpperCase() : '';
+
+    const mDob =
+      text.match(/,\s*(\d{1,2}\/\d{1,2}\/\d{4})\s*,\s*(?:Nam|Nữ|Nu|\d{1,3}\s*(?:tuổi|tháng|ngày))/i) ||
+      text.match(/(?:ngày\s*sinh|năm\s*sinh|ns)\s*[:\-]?\s*(\d{1,2}\/\d{1,2}\/\d{4})/i);
+    const dob = mDob ? mDob[1].trim() : '';
+
+    return { code, name, bhyt, dob };
   }
 
   function cleanFieldHeadingText(raw) {
@@ -4237,9 +4364,276 @@
     }
     clinicalEl.dataset.hisOrderBtnMounted = '1';
   }
+  // =========================================================================
+  // 12B. KÊ LẠI ĐƠN CŨ 1 CHẠM CHO BỆNH NHÂN MẠN TÍNH (CÙNG HÀNG VỚI CHÉP ĐƠN)
+  // =========================================================================
 
+  let prevRxMatchedCache = null;
+  let prevRxCheckAt = 0;
+
+  function isActiveRxTable(tbl) {
+    if (recState.rxMap?.rxTable) {
+      try {
+        const mapped = document.querySelector(recState.rxMap.rxTable);
+        const mappedTbl = mapped?.tagName === 'TABLE' ? mapped : mapped?.closest('table') || mapped?.querySelector('table');
+        if (mappedTbl && mappedTbl === tbl) return true;
+      } catch {}
+    }
+    const thuocEl = safeFindEl(recState.rxMap?.thuoc);
+    const btnEl = safeFindEl(recState.rxMap?.btnChon);
+    if (thuocEl && btnEl && isVisible(findVisualElement(thuocEl)) && isVisible(btnEl)) {
+      const box = tbl.closest('.tab-pane, .modal-content, .card, .panel, form');
+      if (box && box.contains(thuocEl) && box.contains(btnEl)) return true;
+    }
+    return false;
+  }
+
+  function findActiveRxTableForRepeat(rxTables) {
+    if (!rxTables.length) return null;
+    const btnChon = safeFindEl(recState.rxMap?.btnChon);
+    const thuocEl = safeFindEl(recState.rxMap?.thuoc);
+    if (!btnChon || !thuocEl || !isVisible(btnChon)) return null;
+
+    const exact = rxTables.find((item) => isActiveRxTable(item.tbl));
+    if (exact) return exact.tbl;
+
+    // Dự phòng: chọn bảng thuốc nằm ngay phía dưới nút Chọn nhất
+    const btnRect = btnChon.getBoundingClientRect();
+    let best = rxTables[0].tbl;
+    let bestDist = Infinity;
+    for (const { tbl, anchorEl } of rxTables) {
+      const r = anchorEl.getBoundingClientRect();
+      const dy = r.top - btnRect.bottom;
+      const score = dy >= -30 ? Math.abs(dy) : Math.abs(dy) + 2000;
+      if (score < bestDist) {
+        bestDist = score;
+        best = tbl;
+      }
+    }
+    return best;
+  }
+
+  function ensureCopyOldRxButtons() {
+    // Dọn nút kiểu cũ bị gắn lệch cạnh nút Chọn (nếu còn sót)
+    document.querySelectorAll('[data-his-af-inline="repeat-prev-rx"]').forEach((n) => n.remove());
+
+    if (!orderBtnLoggedIn) {
+      document.querySelectorAll('[data-his-af-inline="copy-prev-rx"], [data-his-af-inline="rx-action-bar"]').forEach((n) => n.remove());
+      return;
+    }
+
+    const tables = Array.from(document.querySelectorAll('table')).filter((t) => {
+      if (!isVisible(t)) return false;
+      if (t.closest('.select2-container, .select2-dropdown, #select2-drop')) return false;
+      return true;
+    });
+
+    const rxTables = [];
+    for (const tbl of tables) {
+      const info = detectPrescriptionTableColumns(tbl);
+      if (!info) continue;
+      rxTables.push({ tbl, info, anchorEl: info.anchorTable || tbl });
+    }
+
+    const activeRepeatTbl = prevRxMatchedCache?.drugs?.length ? findActiveRxTableForRepeat(rxTables) : null;
+
+    for (const { tbl, info, anchorEl } of rxTables) {
+      const drugs = extractDrugsFromTable(tbl, info, '');
+      const showCopy = drugs.length > 0;
+      const showRepeat = Boolean(activeRepeatTbl && activeRepeatTbl === tbl && prevRxMatchedCache?.drugs?.length);
+
+      let bar = anchorEl.previousElementSibling?.matches?.('[data-his-af-inline="rx-action-bar"], [data-his-af-inline="copy-prev-rx"]')
+        ? anchorEl.previousElementSibling
+        : null;
+
+      if (!showCopy && !showRepeat) {
+        bar?.remove();
+        continue;
+      }
+
+      if (!bar || bar.dataset.hisAfInline !== 'rx-action-bar') {
+        bar?.remove();
+        bar = document.createElement('div');
+        bar.dataset.hisAfInline = 'rx-action-bar';
+        Object.assign(bar.style, {
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: '8px',
+          flexWrap: 'wrap',
+          margin: '4px 0'
+        });
+        anchorEl.insertAdjacentElement('beforebegin', bar);
+      }
+
+      // 1. Nút bên trái: ⚡ Kê lại đơn cũ
+      let repBtn = bar.querySelector('[data-his-af-btn="repeat-prev-rx"]');
+      if (showRepeat) {
+        const repText = `Kê lại đơn cũ (${prevRxMatchedCache.drugs.length})`;
+        const repTitle = `Kê lại ${prevRxMatchedCache.drugs.length} thuốc từ đơn cũ của ${prevRxMatchedCache.patient?.name || 'bệnh nhân này'}`;
+        if (!repBtn) {
+          repBtn = document.createElement('button');
+          repBtn.type = 'button';
+          repBtn.dataset.hisAfBtn = 'repeat-prev-rx';
+          repBtn.innerHTML =
+            `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:-1px;margin-right:4px;"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg><span class="his-rep-lbl">${repText}</span>`;
+          Object.assign(repBtn.style, {
+            display: 'inline-flex',
+            alignItems: 'center',
+            padding: '2px 9px',
+            borderRadius: '6px',
+            border: '1px solid rgba(5,150,105,0.38)',
+            background: 'rgba(5,150,105,0.1)',
+            color: '#047857',
+            fontSize: '11.5px',
+            fontWeight: '600',
+            lineHeight: '1.5',
+            whiteSpace: 'nowrap',
+            cursor: 'pointer'
+          });
+          repBtn.addEventListener('mouseenter', () => {
+            repBtn.style.background = '#059669';
+            repBtn.style.color = '#fff';
+          });
+          repBtn.addEventListener('mouseleave', () => {
+            repBtn.style.background = 'rgba(5,150,105,0.1)';
+            repBtn.style.color = '#047857';
+          });
+          repBtn.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            repBtn.disabled = true;
+            repBtn.style.opacity = '0.6';
+            chrome.runtime.sendMessage({ type: 'HIS_RUN_PREV_RX' }, () => {
+              repBtn.disabled = false;
+              repBtn.style.opacity = '1';
+            });
+          });
+          bar.prepend(repBtn);
+        }
+        const repLbl = repBtn.querySelector('.his-rep-lbl');
+        if (repLbl) repLbl.textContent = repText;
+        repBtn.title = repTitle;
+      } else {
+        repBtn?.remove();
+      }
+
+      // 2. Nút bên phải: Chép đơn cũ
+      let copyBtn = bar.querySelector('[data-his-af-btn="copy-prev-rx"]');
+      if (showCopy) {
+        const copyText = `Chép đơn cũ (${drugs.length} thuốc)`;
+        if (!copyBtn) {
+          copyBtn = document.createElement('button');
+          copyBtn.type = 'button';
+          copyBtn.dataset.hisAfBtn = 'copy-prev-rx';
+          copyBtn.title = 'Chép toàn bộ danh sách thuốc trong bảng này vào bộ nhớ tạm để kê lại 1 chạm cho đúng bệnh nhân';
+          copyBtn.innerHTML =
+            `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:-1px;margin-right:4px;"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg><span class="his-copy-lbl">${copyText}</span>`;
+          Object.assign(copyBtn.style, {
+            display: 'inline-flex',
+            alignItems: 'center',
+            padding: '2px 9px',
+            borderRadius: '6px',
+            border: '1px solid rgba(217,119,6,0.38)',
+            background: 'rgba(217,119,6,0.1)',
+            color: '#b45309',
+            fontSize: '11.5px',
+            fontWeight: '600',
+            lineHeight: '1.5',
+            whiteSpace: 'nowrap',
+            cursor: 'pointer'
+          });
+          copyBtn.addEventListener('mouseenter', () => {
+            copyBtn.style.background = '#d97706';
+            copyBtn.style.color = '#fff';
+          });
+          copyBtn.addEventListener('mouseleave', () => {
+            copyBtn.style.background = 'rgba(217,119,6,0.1)';
+            copyBtn.style.color = '#b45309';
+          });
+          copyBtn.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            const freshInfo = detectPrescriptionTableColumns(tbl);
+            const freshDrugs = extractDrugsFromTable(tbl, freshInfo, '');
+            if (!freshDrugs.length) return showToast('Không đọc được dòng thuốc nào trong bảng này.', '#d97706');
+
+            const patient = extractPatientIdentity();
+            chrome.runtime.sendMessage(
+              {
+                type: 'HIS_CACHE_PREV_RX',
+                patient,
+                drugs: freshDrugs,
+                loiDan: '',
+                updatedAt: Date.now()
+              },
+              (resp) => {
+                if (resp?.ok) {
+                  copyBtn.dataset.justCopied = '1';
+                  const lbl = copyBtn.querySelector('.his-copy-lbl');
+                  if (lbl) lbl.textContent = `✓ Đã chép ${freshDrugs.length} thuốc`;
+                  highlight(tbl, '#d97706');
+                  const pTag = patient.name || patient.code || 'bệnh nhân hiện tại';
+                  showToast(`Đã chép đơn cũ (${freshDrugs.length} thuốc) của ${pTag}. Sang tab Kê đơn bấm "Kê lại đơn cũ".`, '#059669');
+                  setTimeout(() => {
+                    delete copyBtn.dataset.justCopied;
+                    if (lbl) lbl.textContent = `Chép đơn cũ (${freshDrugs.length} thuốc)`;
+                  }, 3500);
+                }
+              }
+            );
+          });
+          bar.appendChild(copyBtn);
+        }
+        const copyLbl = copyBtn.querySelector('.his-copy-lbl');
+        if (copyLbl && !copyBtn.dataset.justCopied) copyLbl.textContent = copyText;
+      } else {
+        copyBtn?.remove();
+      }
+    }
+  }
+
+  function renderInlineRepeatRxButton(entry) {
+    prevRxMatchedCache = entry || null;
+    ensureCopyOldRxButtons();
+  }
+
+  function refreshInlineRepeatRxButton(force = false) {
+    if (!orderBtnLoggedIn) {
+      renderInlineRepeatRxButton(null);
+      return;
+    }
+    const btnChon = safeFindEl(recState.rxMap?.btnChon);
+    if (!btnChon || !isVisible(btnChon)) {
+      renderInlineRepeatRxButton(null);
+      return;
+    }
+    const now = Date.now();
+    if (!force && now - prevRxCheckAt < 1200) {
+      renderInlineRepeatRxButton(prevRxMatchedCache);
+      return;
+    }
+    prevRxCheckAt = now;
+    try {
+      chrome.runtime.sendMessage({ type: 'HIS_GET_PREV_RX', forCurrentTab: true }, (resp) => {
+        prevRxMatchedCache = resp?.matched || null;
+        ensureCopyOldRxButtons();
+      });
+    } catch {}
+  }
+
+  const onPrevRxUpdatedMsg = (msg) => {
+    if (msg?.type === 'HIS_PREV_RX_UPDATED') {
+      prevRxCheckAt = 0;
+      refreshInlineRepeatRxButton(true);
+    }
+  };
+  chrome.runtime.onMessage.addListener(onPrevRxUpdatedMsg);
+  cleanupTasks.push(() => chrome.runtime.onMessage.removeListener(onPrevRxUpdatedMsg));
   function scanOrderAutomation() {
     ensureInlineOrderPullButton();
+    ensureCopyOldRxButtons();
+    refreshInlineRepeatRxButton(false);
     scheduleOrderCache();
   }
 
@@ -4272,7 +4666,10 @@
     () => document.removeEventListener('visibilitychange', onOrderVisChange, true)
   );
   const onOrderPageHide = () => pushOrderCacheNow();
-  const onOrderClick = () => scheduleOrderCache();
+  const onOrderClick = () => {
+    scheduleOrderCache();
+    setTimeout(() => refreshInlineRepeatRxButton(false), 350);
+  };
   window.addEventListener('pagehide', onOrderPageHide, true);
   document.addEventListener('click', onOrderClick, true);
   const orderPollInterval = setInterval(() => {
@@ -4304,11 +4701,11 @@
     floatHost?.remove();
     floatHost = null;
     floatShadow = null;
-    document.querySelectorAll('#__his_autofill_float_host__').forEach((n) => n.remove());
+	document.querySelectorAll('[data-his-af-inline="rx-action-bar"], [data-his-af-inline="copy-prev-rx"], [data-his-af-inline="repeat-prev-rx"]').forEach((n) => n.remove());
   }
 
   window.__HIS_AUTOFILL__ = {
-    version: 20,
+    version: 25,
     destroy,
     autoDetectHisFields,
     showToast,

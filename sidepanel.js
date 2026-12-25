@@ -147,6 +147,8 @@ let cachedUsers = [];
 let editingUserUid = null;
 let assignState = null;
 let userAssignmentsMap = new Map();
+let activeUserGroupFilter = 'all';
+const DEFAULT_USER_GROUPS = ['Nội', 'Ngoại', 'Mắt', 'RHM', 'TMH', 'Sản', 'Nhi', 'Da liễu', 'Cấp cứu', 'Khám bệnh'];
 let comboSortMode = localStorage.getItem('his_af_combo_sort') || 'smart';
 let manageSortMode = localStorage.getItem('his_af_manage_sort') || 'default';
 let inspectingUser = null;
@@ -324,6 +326,9 @@ function scaleDrugForDays(drug, newDays) {
     const calc = (oldQty / oldDays) * days;
     next.soLuong = String(Math.abs(calc - Math.round(calc)) < 0.001 ? Math.round(calc) : Math.ceil(calc));
   }
+  if (next.lieuDung) {
+    next.lieuDung = String(next.lieuDung).replace(/(\d+(?:[.,]\d+)?)(\s*ng[aà]y\b)/i, `${days}$2`);
+  }
   return next;
 }
 const USAGE_STORAGE_KEY = 'his_af_combo_usage_v1';
@@ -447,11 +452,12 @@ systemDarkMq.addEventListener('change', () => {
 
 let confirmResolver = null;
 
-function askConfirm(title, message, okText = 'Xóa') {
+function askConfirm(title, message, okText = 'Xóa', okClass = 'btn-danger-solid') {
   closeAllPopovers();
   $('confirmTitle').textContent = title;
   $('confirmMsg').textContent = message;
   $('btnConfirmOk').textContent = okText;
+  $('btnConfirmOk').className = `${okClass} btn-sm`;
   $('confirmModal').classList.remove('hidden');
   $('btnConfirmCancel').focus();
 
@@ -1333,6 +1339,7 @@ async function loadAllData() {
   syncCfg = await window.HisFirebaseSync.getSyncConfig();
   await initRealtimeSync();
   await syncRecBannerFromStorage();
+  await refreshPrevRxCard();
   if (currentUser?.role === 'admin') {
     refreshAssignmentIndex({ includeUsersFetch: true }).catch(() => {});
   }
@@ -1456,12 +1463,14 @@ function extractUrlHint(url) {
 chrome.tabs.onActivated.addListener(async () => {
   await refreshCurrentContext();
   renderList();
+  refreshPrevRxCard();
 });
 
 chrome.tabs.onUpdated.addListener(async (_tabId, info, tab) => {
   if (tab.active && (info.url || info.title || info.status === 'complete')) {
     await refreshCurrentContext();
     renderList();
+	refreshPrevRxCard();
   }
 });
 
@@ -1480,13 +1489,13 @@ async function executeInAllFrames(action, payload = {}) {
   try {
     checkRes = await chrome.scripting.executeScript({
       target,
-      func: () => window.__HIS_AUTOFILL__?.version === 20
+      func: () => window.__HIS_AUTOFILL__?.version === 25
     });
   } catch {
     target = { tabId: tab.id, allFrames: false };
     checkRes = await chrome.scripting.executeScript({
       target,
-      func: () => window.__HIS_AUTOFILL__?.version === 20
+      func: () => window.__HIS_AUTOFILL__?.version === 25
     });
   }
 
@@ -1706,6 +1715,10 @@ chrome.runtime.onMessage.addListener((msg) => {
   }
   if (msg?.type === 'HIS_ORDER_PULL_STATUS') {
     if (msg.msg) setStatus(msg.msg, msg.state || 'ok', { showUndo: Boolean(msg.showUndo) });
+    return;
+  }
+  if (msg?.type === 'HIS_PREV_RX_UPDATED') {
+    refreshPrevRxCard();
     return;
   }
   if (msg?.type === 'HIS_PICKER_RESULT' && pickingState) {
@@ -2506,6 +2519,10 @@ async function handleCaseSave() {
   renderAllViews();
   scheduleCloudPush();
   setStatus(existingCombo ? `Đã cập nhật "${name}" từ HIS.` : `Đã lưu trọn gói "${name}".`, 'ok');
+  if (existingCombo) {
+    const updatedCombo = combos.find((c) => c.id === existingCombo.id);
+    if (updatedCombo) await promptSyncAssignedCombos([updatedCombo], `kịch bản "${name}"`);
+  }
 }
 
 function getComboTypeBadge(formObj, icdObj, svcObj, rxObj) {
@@ -3345,7 +3362,7 @@ async function handleComboSave() {
   const svcId = $('comboSvcSelect').value;
   const rxId = $('comboRxSelect').value;
   const pullOrderProgress = Boolean($('comboPullOrder')?.checked);
-
+  const wasEditingId = editingComboId;
   if (!name) return setStatus('Hãy đặt tên cho kịch bản.', 'err');
   if (!formId && !icdId && !svcId && !rxId && !pullOrderProgress) {
     return setStatus('Cần chọn ít nhất 1 bước.', 'err');
@@ -3362,8 +3379,11 @@ async function handleComboSave() {
   await saveCombos();
   closeComboEditor();
   setStatus(`Đã lưu kịch bản "${name}".`, 'ok');
+  if (wasEditingId) {
+    const updatedCombo = combos.find((c) => c.id === wasEditingId);
+    if (updatedCombo) await promptSyncAssignedCombos([updatedCombo], `kịch bản "${name}"`);
+  }
 }
-
 async function runCombo(combo, steps = null, overrides = null) {
   if (inspectingUser) {
     openComboPreview(combo);
@@ -3379,6 +3399,170 @@ async function runCombo(combo, steps = null, overrides = null) {
   markComboSeen(combo.id);
   renderComboList();
   chrome.runtime.sendMessage({ type: 'HIS_RUN_COMBO', tabId: tab.id, comboId: combo.id, steps, overrides });
+}
+let currentPrevRxEntry = null;
+
+async function refreshPrevRxCard() {
+  const card = $('prevRxCard');
+  if (!card) return;
+  if (inspectingUser) {
+    card.classList.add('hidden');
+    return;
+  }
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    chrome.runtime.sendMessage({ type: 'HIS_GET_PREV_RX', tabId: tab?.id || null }, (resp) => {
+      if (chrome.runtime.lastError || !resp?.ok) {
+        currentPrevRxEntry = null;
+        card.classList.add('hidden');
+        return;
+      }
+      const entry = resp.matched || resp.latest || null;
+      const isMatched = Boolean(resp.matched);
+      currentPrevRxEntry = entry;
+      renderPrevRxCard(entry, isMatched);
+    });
+  } catch {
+    card.classList.add('hidden');
+  }
+}
+
+function renderPrevRxCard(entry, isMatched) {
+  const card = $('prevRxCard');
+  if (!card) return;
+  if (!entry?.drugs?.length || inspectingUser) {
+    card.classList.add('hidden');
+    card.innerHTML = '';
+    return;
+  }
+
+  const pName = entry.patient?.name || entry.patient?.code || 'Bệnh nhân vừa chép';
+  const drugNames = entry.drugs.slice(0, 2).map((d) => d.tenThuoc || d.thuoc).join(', ') + (entry.drugs.length > 2 ? '…' : '');
+
+  card.classList.remove('hidden');
+  card.innerHTML = `
+    <div class="prev-rx-info">
+      <div class="prev-rx-title" title="${escapeAttr(`Đơn cũ của ${pName}`)}">Đơn cũ: ${escapeHtml(pName)} (${entry.drugs.length} thuốc)</div>
+      <div class="prev-rx-sub">${isMatched ? 'Khớp BN đang mở · ' : 'Khác BN đang mở · '}${escapeHtml(drugNames)}</div>
+    </div>
+    <button type="button" class="icon-btn sm prx-eye" title="Xem thuốc, tích bỏ hoặc đổi nhanh số ngày">${ICONS.eye}</button>
+    <button type="button" class="btn-primary btn-sm prx-run" style="padding:4px 8px; font-size:11px;" title="Kê lại toàn bộ đơn cũ này lên HIS">Kê lại</button>
+    <button type="button" class="icon-btn sm danger prx-del" title="Xóa đơn cũ khỏi bộ nhớ tạm">${ICONS.close}</button>
+  `;
+
+  card.querySelector('.prx-eye').addEventListener('click', () => openPrevRxPreview(entry));
+  card.querySelector('.prx-run').addEventListener('click', () => runPrevRxEntry(entry));
+  card.querySelector('.prx-del').addEventListener('click', () => {
+    chrome.runtime.sendMessage({ type: 'HIS_CLEAR_PREV_RX', entryId: entry.id }, () => {
+      currentPrevRxEntry = null;
+      card.classList.add('hidden');
+    });
+  });
+}
+
+function openPrevRxPreview(entry) {
+  if (!entry?.drugs?.length) return;
+  closeAllPopovers();
+  const drugs = entry.drugs;
+  const pName = entry.patient?.name || entry.patient?.code || 'Bệnh nhân';
+  const baseDaySample = drugs.find((d) => parseNumSafe(d.soNgay) > 0)?.soNgay || '';
+
+  $('pvTitle').textContent = `Đơn cũ: ${pName}`;
+  $('pvSub').textContent = 'Tích bỏ thuốc không kê lại · nhập Số ngày mới để tự tính lại SL';
+
+  const body = $('pvBody');
+  const stepsBox = $('pvSteps');
+  body.innerHTML = '';
+  stepsBox.innerHTML = '';
+
+  const sec = document.createElement('div');
+  sec.className = 'pv-sec';
+  sec.innerHTML = `
+    <div class="pv-sec-head">
+      <span class="pv-head-lbl m-rx">${ICONS.typeRx}<span>Đơn cũ (<span id="pvItemCount">${drugs.length}/${drugs.length}</span>)</span></span>
+      <div class="pv-sec-tools">
+        <span title="Đổi số ngày dùng thuốc" style="display:inline-flex;color:var(--muted);">${ICONS.calendar}</span>
+        <input type="number" id="pvRxDaysOverride" class="pv-mini-num" min="1" max="90" placeholder="${escapeAttr(baseDaySample || '—')}" title="Nhập số ngày mới để tự tính lại SL thuốc" />
+      </div>
+    </div>
+    <div class="pv-list">
+      ${drugs
+        .map((d, idx) => {
+          const label = d.tenThuoc || d.thuoc;
+          const qty = [d.soLuong ? `SL ${d.soLuong}` : '', d.soNgay ? `${d.soNgay}ng` : ''].filter(Boolean).join(' · ');
+          const dose = [d.lieuDung, d.cachDung].filter(Boolean).join(' · ');
+          return `<label class="pv-check-line">
+            <input type="checkbox" class="pv-drug-chk" data-idx="${idx}" checked />
+            <span class="pv-line-main" title="${escapeAttr(`${label}${dose ? ` (${dose})` : ''}`)}">${idx + 1}. <strong>${escapeHtml(label)}</strong>${dose ? ` — ${escapeHtml(dose)}` : ''}</span>
+            <span class="pv-line-sub pv-drug-meta" data-idx="${idx}">${escapeHtml(qty)}</span>
+          </label>`;
+        })
+        .join('')}
+    </div>
+  `;
+
+  const daysInput = sec.querySelector('#pvRxDaysOverride');
+  daysInput.addEventListener('input', () => {
+    const newDays = parseNumSafe(daysInput.value);
+    sec.querySelectorAll('.pv-drug-meta').forEach((el) => {
+      const orig = drugs[Number(el.dataset.idx)];
+      const scaled = newDays ? scaleDrugForDays(orig, newDays) : orig;
+      el.textContent = [scaled.soLuong ? `SL ${scaled.soLuong}` : '', scaled.soNgay ? `${scaled.soNgay}ng` : '']
+        .filter(Boolean)
+        .join(' · ');
+    });
+  });
+
+  sec.querySelectorAll('.pv-drug-chk').forEach((cb) => {
+    cb.addEventListener('change', () => {
+      cb.closest('.pv-check-line').classList.toggle('is-unchecked', !cb.checked);
+      const cnt = sec.querySelectorAll('.pv-drug-chk:checked').length;
+      const lbl = sec.querySelector('#pvItemCount');
+      if (lbl) lbl.textContent = `${cnt}/${drugs.length}`;
+    });
+  });
+  body.appendChild(sec);
+
+  const runBtn = document.createElement('button');
+  runBtn.type = 'button';
+  runBtn.className = 'btn-primary btn-sm';
+  runBtn.textContent = 'Kê lại lên HIS';
+  runBtn.addEventListener('click', () => {
+    const checkedIdx = new Set(
+      Array.from(body.querySelectorAll('.pv-drug-chk:checked')).map((el) => Number(el.dataset.idx))
+    );
+    const newDays = parseNumSafe(body.querySelector('#pvRxDaysOverride')?.value);
+    const selected = drugs
+      .filter((_d, idx) => checkedIdx.has(idx))
+      .map((d) => (newDays ? scaleDrugForDays(d, newDays) : { ...d }));
+    if (!selected.length) return setStatus('Bạn đã bỏ tích toàn bộ thuốc.', 'warn');
+    $('comboPreviewModal').classList.add('hidden');
+    runPrevRxEntry(entry, selected);
+  });
+  stepsBox.appendChild(runBtn);
+
+  const closeBtn = document.createElement('button');
+  closeBtn.type = 'button';
+  closeBtn.className = 'btn-ghost btn-sm';
+  closeBtn.style.flex = '0 0 auto';
+  closeBtn.textContent = 'Đóng';
+  closeBtn.addEventListener('click', () => $('comboPreviewModal').classList.add('hidden'));
+  stepsBox.appendChild(closeBtn);
+
+  $('comboPreviewModal').classList.remove('hidden');
+}
+
+async function runPrevRxEntry(entry, customDrugs = null) {
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (!tab?.id || /^(chrome|edge|about):/.test(tab.url || '')) {
+    return setStatus('Hãy mở tab hệ thống HIS trước khi kê lại đơn cũ.', 'err');
+  }
+  chrome.runtime.sendMessage({
+    type: 'HIS_RUN_PREV_RX',
+    tabId: tab.id,
+    entryId: entry.id,
+    customDrugs
+  });
 }
 // =========================================================================
 // QUẢN LÝ: LIÊN KẾT KỊCH BẢN, LỌC MẪU THỪA & ĐƯA RA CHẠY NHANH
@@ -4175,10 +4359,14 @@ async function handleSave() {
   if (comboReturnDraft) comboReturnDraft.formId = savedId;
 
   await saveTemplates();
+  const wasEditingId = editingId;
+  const returningToCombo = Boolean(comboReturnDraft);
   closeEditor();
   setStatus(`Đã lưu biểu mẫu "${name}".`, 'ok');
+  if (wasEditingId && !returningToCombo) {
+    await promptSyncAssignedCombos(getLinkedCombosForItem('form', wasEditingId), `biểu mẫu "${name}"`);
+  }
 }
-
 // =========================================================================
 // TAB 2 -> MÃ BỆNH ICD10
 // =========================================================================
@@ -4369,10 +4557,14 @@ async function handleIcdSave() {
 
   learnIcds(benhChinh, benhPhu, { [benhChinh.toUpperCase()]: name });
   await saveIcdTemplates();
+  const wasEditingId = editingIcdId;
+  const returningToCombo = Boolean(comboReturnDraft);
   closeIcdEditor();
   setStatus(`Đã lưu bộ mã "${name}".`, 'ok');
+  if (wasEditingId && !returningToCombo) {
+    await promptSyncAssignedCombos(getLinkedCombosForItem('icd', wasEditingId), `bộ mã "${name}"`);
+  }
 }
-
 async function runDiagnosisFill(benhChinh, benhPhu, title = '') {
   setStatus(`Đang chọn mã bệnh${title ? ` "${title}"` : ''}...`, 'idle');
   try {
@@ -4741,10 +4933,14 @@ async function handleSvcSave() {
 
   learnServices(services);
   await saveSvcTemplates();
+  const wasEditingId = editingSvcId;
+  const returningToCombo = Boolean(comboReturnDraft);
   closeSvcEditor();
   setStatus(`Đã lưu bộ "${name}" (${services.length} dịch vụ).`, 'ok');
+  if (wasEditingId && !returningToCombo) {
+    await promptSyncAssignedCombos(getLinkedCombosForItem('svc', wasEditingId), `bộ dịch vụ "${name}"`);
+  }
 }
-
 async function runServices(svc) {
   setRunBanner(true, `Đang chỉ định "${svc.name}" (${svc.services.length} DV)...`, 'svc');
   try {
@@ -5143,10 +5339,14 @@ async function handleRxSave() {
   learnDrugs(drugs);
   if (benhChinh || benhPhu) learnIcds(benhChinh, benhPhu);
   await saveRxTemplates();
+  const wasEditingId = editingRxId;
+  const returningToCombo = Boolean(comboReturnDraft);
   closeRxEditor();
   setStatus(`Đã lưu đơn "${name}" (${drugs.length} thuốc).`, 'ok');
+  if (wasEditingId && !returningToCombo) {
+    await promptSyncAssignedCombos(getLinkedCombosForItem('rx', wasEditingId), `đơn thuốc "${name}"`);
+  }
 }
-
 async function runPrescription(rx) {
   setRunBanner(true, `Đang kê "${rx.name}" (${rx.drugs.length} thuốc)...`, 'rx');
   try {
@@ -5887,20 +6087,103 @@ async function refreshUsersList() {
   }
 }
 
-function renderUsersList() {
-  const box = $('usersList');
-  if (!box) return;
-  box.innerHTML = '';
+function renderUserGroupDatalist() {
+  const dl = $('dlUserGroups');
+  if (!dl) return;
+  const set = new Set(DEFAULT_USER_GROUPS);
+  cachedUsers.forEach((u) => {
+    const g = String(u.group || '').trim();
+    if (g) set.add(g);
+  });
+  dl.innerHTML = Array.from(set)
+    .map((g) => `<option value="${escapeAttr(g)}"></option>`)
+    .join('');
+}
 
-  if (!cachedUsers.length) {
-    box.innerHTML = '<div class="empty-state">Chưa có tài khoản nào.</div>';
+function renderUserGroupFilterBar() {
+  const bar = $('userGroupFilterBar');
+  const groupBar = $('groupAssignBar');
+  if (!bar) return;
+
+  const nonSelfUsers = cachedUsers.filter((u) => u.uid !== currentUser?.uid);
+  const counts = new Map();
+  let ungrouped = 0;
+
+  nonSelfUsers.forEach((u) => {
+    const g = String(u.group || '').trim();
+    if (g) counts.set(g, (counts.get(g) || 0) + 1);
+    else ungrouped++;
+  });
+
+  if (counts.size === 0) {
+    activeUserGroupFilter = 'all';
+    bar.classList.add('hidden');
+    bar.innerHTML = '';
+    groupBar?.classList.add('hidden');
     return;
   }
 
-  cachedUsers.forEach((u) => {
+  const chips = [{ id: 'all', label: 'Tất cả', count: cachedUsers.length }];
+  Array.from(counts.entries())
+    .sort((a, b) => compareViName(a[0], b[0]))
+    .forEach(([g, cnt]) => chips.push({ id: g, label: g, count: cnt }));
+  if (ungrouped > 0) chips.push({ id: '__ungrouped__', label: 'Chưa nhóm', count: ungrouped });
+
+  if (!chips.some((ch) => ch.id === activeUserGroupFilter)) {
+    activeUserGroupFilter = 'all';
+  }
+
+  bar.classList.remove('hidden');
+  bar.innerHTML = '';
+  chips.forEach((ch) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `icd-chip${activeUserGroupFilter === ch.id ? ' active' : ''}`;
+    btn.innerHTML = `${escapeHtml(ch.label)}<span class="c-num">${ch.count}</span>`;
+    btn.addEventListener('click', () => {
+      activeUserGroupFilter = ch.id;
+      renderUsersList();
+    });
+    bar.appendChild(btn);
+  });
+
+  if (groupBar) {
+    const canAssignGroup = activeUserGroupFilter !== 'all' && activeUserGroupFilter !== '__ungrouped__';
+    const activeMembers = canAssignGroup
+      ? nonSelfUsers.filter((u) => u.active !== false && String(u.group || '').trim() === activeUserGroupFilter)
+      : [];
+    groupBar.classList.toggle('hidden', activeMembers.length === 0);
+    if (activeMembers.length > 0 && $('btnAssignGroupText')) {
+      $('btnAssignGroupText').textContent = `Cấp / thu hồi mẫu cho nhóm "${activeUserGroupFilter}" (${activeMembers.length})`;
+    }
+  }
+}
+
+function renderUsersList() {
+  const box = $('usersList');
+  if (!box) return;
+  renderUserGroupDatalist();
+  renderUserGroupFilterBar();
+  box.innerHTML = '';
+
+  const visibleUsers = cachedUsers.filter((u) => {
+    if (activeUserGroupFilter === 'all') return true;
+    if (u.uid === currentUser?.uid) return false;
+    const g = String(u.group || '').trim();
+    if (activeUserGroupFilter === '__ungrouped__') return !g;
+    return g === activeUserGroupFilter;
+  });
+
+  if (!visibleUsers.length) {
+    box.innerHTML = '<div class="empty-state">Chưa có tài khoản nào trong nhóm này.</div>';
+    return;
+  }
+
+  visibleUsers.forEach((u) => {
     const isSelf = u.uid === currentUser?.uid;
     const isAdmin = u.role === 'admin';
     const isLocked = u.active === false;
+    const userGroup = String(u.group || '').trim();
     const permLabel = isAdmin ? 'Toàn quyền' : u.canEdit ? 'Tự tạo mẫu' : 'Chỉ bấm chạy';
     const subId = u.email?.endsWith(`@${window.HisFirebaseSync.VIRTUAL_DOMAIN}`)
       ? `@${u.username}`
@@ -5916,6 +6199,7 @@ function renderUsersList() {
       <div class="user-info">
         <div class="user-name">
           <span>${escapeHtml(u.displayName || u.username)}</span>
+          ${userGroup ? `<span class="role-badge group">${escapeHtml(userGroup)}</span>` : ''}
           ${isAdmin ? '<span class="role-badge admin">Admin</span>' : ''}
           ${isLocked ? '<span class="role-badge locked">Đã khóa</span>' : ''}
         </div>
@@ -5968,6 +6252,7 @@ function renderUsersList() {
 }
 
 function openUserModal(user = null) {
+  renderUserGroupDatalist();
   editingUserUid = user ? user.uid : null;
   $('userModalTitle').textContent = user ? `Sửa quyền: ${user.displayName || user.username}` : 'Tạo tài khoản Firebase mới';
   $('umUsername').value = user
@@ -5977,6 +6262,7 @@ function openUserModal(user = null) {
     : '';
   $('umUsername').disabled = Boolean(user);
   $('umDisplayName').value = user ? user.displayName || '' : '';
+  if ($('umGroup')) $('umGroup').value = user ? user.group || '' : '';
   $('umPassword').value = '';
   $('umPwdWrap').classList.toggle('hidden', Boolean(user));
   $('umPwdNote').classList.toggle('hidden', !user);
@@ -5993,6 +6279,7 @@ function openUserModal(user = null) {
 async function handleUserModalSave() {
   const rawLogin = $('umUsername').value.trim();
   const displayName = $('umDisplayName').value.trim();
+  const group = ($('umGroup')?.value || '').trim();
   const pwd = $('umPassword').value;
   const role = $('umRole').value === 'admin' ? 'admin' : 'user';
   const canEdit = role === 'admin' ? true : $('umCanEdit').checked;
@@ -6010,6 +6297,7 @@ async function handleUserModalSave() {
         {
           ...existing,
           displayName: displayName || existing.displayName || existing.username,
+          group,
           role,
           canEdit,
           active
@@ -6023,21 +6311,20 @@ async function handleUserModalSave() {
       if (!rawLogin) throw new Error('Hãy nhập tên đăng nhập hoặc Email.');
       if (pwd.length < 6) throw new Error('Mật khẩu Firebase Auth phải có ít nhất 6 ký tự.');
 
-      // 1. Tạo tài khoản thực trên Firebase Authentication (không đăng xuất Admin)
       const created = await window.HisFirebaseSync.signUpWithPassword(rawLogin, pwd, syncCfg);
       const shortName = window.HisFirebaseSync.toShortUsername(rawLogin);
 
-      // 2. Lưu hồ sơ phân quyền & kho riêng (bằng quyền Admin)
       await window.HisFirebaseSync.saveUserProfile(
         {
           uid: created.uid,
           email: created.email,
           username: shortName,
           displayName: displayName || shortName,
+          group,
           role,
           canEdit,
           active,
-          workspace: shortName,
+          workspace: shortName
         },
         syncCfg
       );
@@ -6053,7 +6340,68 @@ async function handleUserModalSave() {
   }
 }
 
-// --- PHÂN CHIA KỊCH BẢN (1 KỊCH BẢN -> NHIỀU USER & NHIỀU KỊCH BẢN -> 1 USER) ---
+// --- PHÂN CHIA KỊCH BẢN (1 KỊCH BẢN -> NHIỀU USER, THEO NHÓM, & ĐỒNG BỘ 1 CHẠM) ---
+
+function syncAssignGroupChipStates() {
+  const bar = $('assignGroupChips');
+  if (!bar || bar.classList.contains('hidden')) return;
+  const rows = Array.from($('assignChecklist').querySelectorAll('.check-item'));
+
+  bar.querySelectorAll('.icd-chip[data-group]').forEach((chip) => {
+    const grp = chip.dataset.group;
+    const members = rows.filter((r) => (r.dataset.group || '__ungrouped__') === grp);
+    const allChecked = members.length > 0 && members.every((r) => r.querySelector('input[type="checkbox"]')?.checked);
+    chip.classList.toggle('active', allChecked);
+  });
+}
+
+function renderAssignGroupChips(targetUsers = []) {
+  const bar = $('assignGroupChips');
+  if (!bar) return;
+
+  const counts = new Map();
+  let ungrouped = 0;
+  targetUsers.forEach((u) => {
+    const g = String(u.group || '').trim();
+    if (g) counts.set(g, (counts.get(g) || 0) + 1);
+    else ungrouped++;
+  });
+
+  if (counts.size === 0) {
+    bar.classList.add('hidden');
+    bar.innerHTML = '';
+    return;
+  }
+
+  const chips = Array.from(counts.entries())
+    .sort((a, b) => compareViName(a[0], b[0]))
+    .map(([g, cnt]) => ({ id: g, label: g, count: cnt }));
+  if (ungrouped > 0) chips.push({ id: '__ungrouped__', label: 'Chưa nhóm', count: ungrouped });
+
+  bar.classList.remove('hidden');
+  bar.innerHTML = '';
+  chips.forEach((ch) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'icd-chip';
+    btn.dataset.group = ch.id;
+    btn.title = `Bấm để chọn / bỏ chọn toàn bộ nhóm ${ch.label}`;
+    btn.innerHTML = `${escapeHtml(ch.label)}<span class="c-num">${ch.count}</span>`;
+    btn.addEventListener('click', () => {
+      const rows = Array.from($('assignChecklist').querySelectorAll('.check-item')).filter(
+        (r) => (r.dataset.group || '__ungrouped__') === ch.id
+      );
+      const allChecked = rows.length > 0 && rows.every((r) => r.querySelector('input[type="checkbox"]')?.checked);
+      rows.forEach((r) => {
+        const cb = r.querySelector('input[type="checkbox"]');
+        if (cb) cb.checked = !allChecked;
+      });
+      updateAssignCount();
+    });
+    bar.appendChild(btn);
+  });
+  syncAssignGroupChipStates();
+}
 
 function updateAssignCount() {
   const rows = Array.from($('assignChecklist').querySelectorAll('.check-item'));
@@ -6066,6 +6414,7 @@ function updateAssignCount() {
     const cb = lbl.querySelector('input[type="checkbox"]');
     const tag = lbl.querySelector('.assign-state-tag');
     const wasAssigned = lbl.dataset.assigned === '1';
+    const partialText = lbl.dataset.partialText || '';
     const isChecked = Boolean(cb?.checked);
 
     if (isChecked) checkedCount++;
@@ -6087,17 +6436,18 @@ function updateAssignCount() {
       addCount++;
       if (tag) {
         tag.className = 'assign-badge adding assign-state-tag';
-        tag.textContent = 'Cấp mới';
+        tag.textContent = partialText ? 'Cấp đủ nhóm' : 'Cấp mới';
       }
     } else {
       if (tag) {
         tag.className = 'check-item-sub assign-state-tag';
-        tag.textContent = lbl.dataset.sub || '';
+        tag.textContent = partialText || lbl.dataset.sub || '';
       }
     }
   });
 
   $('assignSelectAll').checked = rows.length > 0 && checkedCount === rows.length;
+  syncAssignGroupChipStates();
 
   const bits = [];
   if (addCount > 0) bits.push(`+${addCount} cấp mới`);
@@ -6142,10 +6492,12 @@ function renderAssignChecklist(items) {
     lbl.className = 'check-item';
     lbl.dataset.assigned = it.assigned ? '1' : '0';
     lbl.dataset.sub = it.sub || '';
+    lbl.dataset.group = it.group || '';
+    lbl.dataset.partialText = it.partialText || '';
     lbl.innerHTML = `
       <input type="checkbox" value="${escapeAttr(it.value)}" ${it.checked ? 'checked' : ''} />
       <span class="check-item-text" title="${escapeAttr(it.label)}">${escapeHtml(it.label)}</span>
-      <span class="check-item-sub assign-state-tag">${escapeHtml(it.sub || '')}</span>
+      <span class="check-item-sub assign-state-tag">${escapeHtml(it.partialText || it.sub || '')}</span>
     `;
     lbl.querySelector('input').addEventListener('change', updateAssignCount);
     box.appendChild(lbl);
@@ -6155,6 +6507,7 @@ function renderAssignChecklist(items) {
 
 async function openAssignForCombo(combo) {
   if (currentUser?.role !== 'admin') return;
+  if (inspectingUser) return setStatus('Hãy bấm "Về Admin" trước khi phân chia mẫu từ kho Admin.', 'warn');
   setStatus('Đang kiểm tra danh sách người đã được cấp...', 'idle');
   try {
     await refreshAssignmentIndex({ includeUsersFetch: true });
@@ -6172,21 +6525,27 @@ async function openAssignForCombo(combo) {
   assignState = { mode: 'comboToUsers', combo, initialAssigned: assignedSet };
 
   $('assignModalTitle').textContent = 'Quản lý cấp / thu hồi mẫu';
-  $('assignModalSub').textContent = `Kịch bản "${combo.name}" — Tích để cấp mới, bỏ tích mục "Đã cấp" để thu hồi:`;
+  $('assignModalSub').textContent = `Kịch bản "${combo.name}" — Bấm chip chuyên khoa để chọn cả nhóm, bỏ tích mục "Đã cấp" để thu hồi:`;
   renderAssignChecklist(
-    targets.map((u) => ({
-      value: u.uid,
-      label: u.displayName || u.username,
-      sub: `@${u.username}`,
-      assigned: assignedSet.has(u.uid),
-      checked: assignedSet.has(u.uid)
-    }))
+    targets.map((u) => {
+      const grp = String(u.group || '').trim();
+      return {
+        value: u.uid,
+        label: u.displayName || u.username,
+        sub: grp ? `${grp} · @${u.username}` : `@${u.username}`,
+        group: grp,
+        assigned: assignedSet.has(u.uid),
+        checked: assignedSet.has(u.uid)
+      };
+    })
   );
+  renderAssignGroupChips(targets);
   $('assignModal').classList.remove('hidden');
 }
 
 async function openAssignForUser(user) {
   if (currentUser?.role !== 'admin') return;
+  if (inspectingUser) return setStatus('Hãy bấm "Về Admin" trước khi phân chia mẫu từ kho Admin.', 'warn');
   setStatus(`Đang tải các mẫu đã cấp cho ${user.displayName || user.username}...`, 'idle');
 
   const userCombos = await window.HisFirebaseSync.fetchUserCombos(user, syncCfg).catch(() => []);
@@ -6215,7 +6574,6 @@ async function openAssignForUser(user) {
     };
   });
 
-  // Hiện thêm các mẫu đã cấp trước đây nhưng Admin đã xóa khỏi kho Admin để vẫn thu hồi được
   sharedCombos.forEach((sc) => {
     const shId = toSharedComboId(sc.id);
     if (!adminSharedIds.has(shId)) {
@@ -6230,8 +6588,60 @@ async function openAssignForUser(user) {
   });
 
   assignState = { mode: 'combosToUser', user, initialAssigned };
+  $('assignGroupChips')?.classList.add('hidden');
   $('assignModalTitle').textContent = `Mẫu của ${user.displayName || user.username}`;
   $('assignModalSub').textContent = 'Tích chọn để cấp thêm · Bỏ tích mục "Đã cấp" để thu hồi khỏi máy người dùng:';
+  renderAssignChecklist(items);
+  $('assignModal').classList.remove('hidden');
+}
+
+async function openAssignForGroup(groupName) {
+  if (currentUser?.role !== 'admin') return;
+  if (inspectingUser) return setStatus('Hãy bấm "Về Admin" trước khi phân chia mẫu từ kho Admin.', 'warn');
+  const cleanGroup = String(groupName || '').trim();
+  if (!cleanGroup) return;
+
+  const groupUsers = cachedUsers.filter(
+    (u) => u.uid !== currentUser.uid && u.active !== false && String(u.group || '').trim() === cleanGroup
+  );
+  if (!groupUsers.length) {
+    return setStatus(`Không có tài khoản đang hoạt động trong nhóm "${cleanGroup}".`, 'warn');
+  }
+  if (!combos.length) {
+    return setStatus('Kho Admin chưa có kịch bản nào để phân chia.', 'warn');
+  }
+
+  setStatus(`Đang kiểm tra các mẫu của nhóm "${cleanGroup}"...`, 'idle');
+  await refreshAssignmentIndex({ includeUsersFetch: false });
+
+  const initialFullAssigned = new Set();
+  const items = combos.map((c) => {
+    const shId = toSharedComboId(c.id);
+    const haveCount = groupUsers.filter((u) => {
+      const list = userAssignmentsMap.get(u.uid) || [];
+      return list.some((x) => x.id === shId || x.id === c.id);
+    }).length;
+    const isFull = haveCount === groupUsers.length;
+    const isPartial = haveCount > 0 && haveCount < groupUsers.length;
+    if (isFull) initialFullAssigned.add(shId);
+
+    const icd = icdTemplates.find((x) => x.id === c.icdId)?.benhChinh || '';
+    const svcCount = svcTemplates.find((s) => s.id === c.svcId)?.services?.length || 0;
+    const rxCount = rxTemplates.find((r) => r.id === c.rxId)?.drugs?.length || 0;
+    return {
+      value: c.id,
+      label: c.name,
+      sub: [icd, svcCount ? `${svcCount} DV` : '', rxCount ? `${rxCount} thuốc` : ''].filter(Boolean).join(' · '),
+      partialText: isPartial ? `Một phần (${haveCount}/${groupUsers.length})` : '',
+      assigned: isFull,
+      checked: isFull
+    };
+  });
+
+  assignState = { mode: 'combosToGroup', groupName: cleanGroup, groupUsers, initialAssigned: initialFullAssigned };
+  $('assignGroupChips')?.classList.add('hidden');
+  $('assignModalTitle').textContent = `Nhóm "${cleanGroup}" (${groupUsers.length} tài khoản)`;
+  $('assignModalSub').textContent = 'Tích chọn để cấp cho cả nhóm · Bỏ tích mục "Đã cấp" để thu hồi khỏi toàn bộ nhóm:';
   renderAssignChecklist(items);
   $('assignModal').classList.remove('hidden');
 }
@@ -6293,7 +6703,6 @@ async function handleAssignSubmit() {
         return setStatus('Hãy tích chọn hoặc bỏ tích ít nhất 1 kịch bản.', 'warn');
       }
 
-      // Chạy tuần tự: thu hồi trước rồi cấp mới sau để tránh ghi đè lẫn nhau
       if (toRevokeIds.length) {
         await window.HisFirebaseSync.revokeCombosFromUser(assignState.user, toRevokeIds, syncCfg);
       }
@@ -6317,12 +6726,101 @@ async function handleAssignSubmit() {
       if (toRevokeIds.length) msgParts.push(`thu hồi ${toRevokeIds.length}`);
       if (toResyncCombos.length) msgParts.push(`cập nhật lại ${toResyncCombos.length}`);
       setStatus(`Đã ${msgParts.join(', ')} mẫu cho ${targetName}.`, 'ok');
+    } else if (assignState.mode === 'combosToGroup') {
+      const checkedSharedSet = new Set(checkedVals.map((v) => toSharedComboId(v)));
+      const toRevokeIds = Array.from(initialAssigned).filter((shId) => !checkedSharedSet.has(shId));
+      const toAddCombos = combos.filter((c) => {
+        const shId = toSharedComboId(c.id);
+        return checkedSharedSet.has(shId) && !initialAssigned.has(shId);
+      });
+      const toResyncCombos =
+        !toAddCombos.length && !toRevokeIds.length
+          ? combos.filter((c) => checkedSharedSet.has(toSharedComboId(c.id)))
+          : [];
+
+      if (!toAddCombos.length && !toRevokeIds.length && !toResyncCombos.length) {
+        return setStatus('Hãy tích chọn hoặc bỏ tích ít nhất 1 kịch bản.', 'warn');
+      }
+
+      const combosToPush = toAddCombos.length ? toAddCombos : toResyncCombos;
+      await Promise.all(
+        assignState.groupUsers.map(async (u) => {
+          if (toRevokeIds.length) {
+            await window.HisFirebaseSync.revokeCombosFromUser(u, toRevokeIds, syncCfg);
+          }
+          if (combosToPush.length) {
+            await window.HisFirebaseSync.distributeCombosToUser(u, combosToPush, sourceData, currentUser, syncCfg);
+          }
+        })
+      );
+
+      $('assignModal').classList.add('hidden');
+      await refreshAssignmentIndex({ includeUsersFetch: false });
+
+      const msgParts = [];
+      if (toAddCombos.length) msgParts.push(`cấp ${toAddCombos.length}`);
+      if (toRevokeIds.length) msgParts.push(`thu hồi ${toRevokeIds.length}`);
+      if (toResyncCombos.length) msgParts.push(`cập nhật ${toResyncCombos.length}`);
+      setStatus(`Đã ${msgParts.join(', ')} mẫu cho nhóm "${assignState.groupName}" (${assignState.groupUsers.length} người).`, 'ok');
     }
   } catch (err) {
     setStatus(err.message || 'Lỗi khi cập nhật phân chia kịch bản.', 'err');
   } finally {
     btn.disabled = false;
     updateAssignCount();
+  }
+}
+
+async function promptSyncAssignedCombos(comboList = [], sourceLabel = '') {
+  if (currentUser?.role !== 'admin' || inspectingUser) return;
+  const validCombos = (comboList || []).filter((c) => c?.id);
+  if (!validCombos.length) return;
+
+  if (!cachedUsers.length) {
+    await refreshAssignmentIndex({ includeUsersFetch: true }).catch(() => {});
+  }
+
+  const perUserMap = new Map();
+  validCombos.forEach((c) => {
+    const assignedUsers = getAssignedUsersForCombo(c.id).filter((u) => u.active !== false);
+    assignedUsers.forEach((u) => {
+      if (!perUserMap.has(u.uid)) perUserMap.set(u.uid, { user: u, combos: [] });
+      const entry = perUserMap.get(u.uid);
+      if (!entry.combos.some((x) => x.id === c.id)) entry.combos.push(c);
+    });
+  });
+
+  if (perUserMap.size === 0) return;
+
+  const userEntries = Array.from(perUserMap.values());
+  const previewNames = userEntries
+    .slice(0, 3)
+    .map(({ user }) => user.displayName || user.username)
+    .join(', ');
+  const moreTxt = userEntries.length > 3 ? ` và ${userEntries.length - 3} người khác` : '';
+  const whatTxt = sourceLabel || `kịch bản "${validCombos[0].name}"`;
+
+  const ok = await askConfirm(
+    'Đồng bộ bản mới',
+    `Thay đổi ở ${whatTxt} liên quan tới ${userEntries.length} tài khoản (${previewNames}${moreTxt}). Đẩy bản mới sang máy của họ ngay bây giờ?`,
+    `Đồng bộ ngay (${userEntries.length})`,
+    'btn-primary'
+  );
+  if (!ok) return;
+
+  setStatus(`Đang đồng bộ bản mới cho ${userEntries.length} tài khoản...`, 'idle');
+  const sourceData = { templates, icdTemplates, svcTemplates, rxTemplates };
+
+  try {
+    await Promise.all(
+      userEntries.map(({ user, combos: uCombos }) =>
+        window.HisFirebaseSync.distributeCombosToUser(user, uCombos, sourceData, currentUser, syncCfg)
+      )
+    );
+    await refreshAssignmentIndex({ includeUsersFetch: false });
+    setStatus(`Đã đồng bộ bản mới cho ${userEntries.length} tài khoản.`, 'ok');
+  } catch (err) {
+    setStatus(err.message || 'Lỗi khi đồng bộ sang các tài khoản đã cấp.', 'err');
   }
 }
 function getCurrentAppVersion() {
@@ -6422,7 +6920,22 @@ $('btnNewMenu').addEventListener('click', (e) => {
 $('btnQuickSaveCase').addEventListener('click', () => runCaptureCase());
 $('menuRecCase').addEventListener('click', startLiveRec);
 $('menuManualCombo').addEventListener('click', () => openComboEditor());
-
+$('menuCopyPrevRx')?.addEventListener('click', async () => {
+  closeAllPopovers();
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (!tab?.id || /^(chrome|edge|about):/.test(tab.url || '')) {
+    return setStatus('Hãy mở màn hình đơn thuốc cũ trên HIS trước.', 'err');
+  }
+  setStatus('Đang chép đơn thuốc trên màn hình HIS...', 'idle');
+  chrome.runtime.sendMessage({ type: 'HIS_CAPTURE_PREV_RX', tabId: tab.id }, (resp) => {
+    if (resp?.ok) {
+      refreshPrevRxCard();
+      setStatus(resp.msg || `Đã chép ${resp.count} thuốc vào bộ nhớ tạm.`, 'ok');
+    } else {
+      setStatus(resp?.msg || 'Không tìm thấy bảng thuốc để chép.', 'warn');
+    }
+  });
+});
 $('btnCaseCancel').addEventListener('click', closeCaseCaptureView);
 $('btnCaseCancel2').addEventListener('click', closeCaseCaptureView);
 $('btnCaseSave').addEventListener('click', handleCaseSave);
@@ -6659,6 +7172,11 @@ $('changePwdModal').addEventListener('click', (e) => {
 
 $('btnNewUser').addEventListener('click', () => openUserModal(null));
 $('btnRefreshUsers').addEventListener('click', refreshUsersList);
+$('btnAssignGroup')?.addEventListener('click', () => {
+  if (activeUserGroupFilter && activeUserGroupFilter !== 'all' && activeUserGroupFilter !== '__ungrouped__') {
+    openAssignForGroup(activeUserGroupFilter);
+  }
+});
 $('umRole').addEventListener('change', () => {
   const isAdminRole = $('umRole').value === 'admin';
   if (isAdminRole) $('umCanEdit').checked = true;
