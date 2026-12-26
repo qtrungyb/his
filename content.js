@@ -1,5 +1,5 @@
 (() => {
-  if (window.__HIS_AUTOFILL__?.version === 25) return;
+  if (window.__HIS_AUTOFILL__?.version === 26) return;
   try { window.__HIS_AUTOFILL__?.destroy?.(); } catch {}
   try { window.__HIS_AUTOFILL__?.stopPicker?.(); } catch {}
   document.querySelectorAll('#__his_autofill_float_host__').forEach((n) => n.remove());
@@ -138,6 +138,13 @@
       const v3 = document.getElementById(`s2id_${el.id}`);
       if (v3) return v3;
     }
+    const isSelect2Origin =
+      el.type === 'hidden' ||
+      el.classList.contains('select2-offscreen') ||
+      el.classList.contains('select2-hidden-accessible') ||
+      !isVisible(el);
+    if (!isSelect2Origin) return null;
+
     if (el.nextElementSibling?.classList.contains('select2-container')) return el.nextElementSibling;
     if (el.previousElementSibling?.classList.contains('select2-container')) return el.previousElementSibling;
     return el.parentElement?.querySelector('.select2-container') || null;
@@ -1144,7 +1151,6 @@
 
       const rawSl = cols.soLuong !== undefined ? getCellText(cells[cols.soLuong]) : '';
       const rawLieuDung = cols.lieuDung !== undefined ? getCellText(cells[cols.lieuDung]) : '';
-      const cleanLieuDung = rawLieuDung.replace(/\s*\[[^\]]*\/ng[aà]y\]\s*$/i, '').trim();
 
       let lieuLan = cols.lieuLan !== undefined ? cleanNum(getCellText(cells[cols.lieuLan])) : '';
       let soLan = cols.soLan !== undefined ? cleanNum(getCellText(cells[cols.soLan])) : '';
@@ -1171,7 +1177,7 @@
         lieuLan,
         soLan,
         soNgay,
-        lieuDung: cleanLieuDung,
+        lieuDung: rawLieuDung,
         cachDung: cols.cachDung !== undefined ? getCellText(cells[cols.cachDung]) : ''
       });
     }
@@ -1340,7 +1346,30 @@
       return false;
     });
   }
-
+  function resolveLieuDungTextInput(selector) {
+    const el = selector ? safeFindEl(selector) : null;
+    if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') && !getSelect2Container(el) && isVisible(el)) {
+      return el;
+    }
+    // Dự phòng nếu map.lieuDung chưa nối hoặc lỡ nối vào dropdown "Liều dùng mẫu" -> tìm đúng ô chữ "Liều dùng"
+    const anchor = el ? findVisualElement(el) : null;
+    const cands = Array.from(document.querySelectorAll('input[type="text"], input:not([type]), textarea')).filter((inp) => {
+      if (inp.disabled || inp.readOnly || !isVisible(inp)) return false;
+      if (inp.classList.contains('select2-search__field') || inp.classList.contains('select2-input')) return false;
+      const meta = normViText(`${inp.placeholder || ''} ${inp.id || ''} ${inp.name || ''} ${extractLabel(inp)}`);
+      return meta.includes('lieu dung') && !meta.includes('mau');
+    });
+    if (!cands.length) return null;
+    if (anchor && isVisible(anchor)) {
+      const ar = anchor.getBoundingClientRect();
+      cands.sort(
+        (a, b) =>
+          Math.hypot(a.getBoundingClientRect().left - ar.right, (a.getBoundingClientRect().top - ar.top) * 3) -
+          Math.hypot(b.getBoundingClientRect().left - ar.right, (b.getBoundingClientRect().top - ar.top) * 3)
+      );
+    }
+    return cands[0];
+  }
   async function fillPrescription({ map = {}, drugs = [], loiDan = '', skipExisting = true }) {
     const hasThuoc = Boolean(map.thuoc && document.querySelector(map.thuoc));
     const hasBtnChon = Boolean(map.btnChon && document.querySelector(map.btnChon));
@@ -1388,13 +1417,27 @@
       await fillQuickInput(map.lieuLan, d.lieuLan);
       await fillQuickInput(map.soLan, d.soLan);
       await fillQuickInput(map.soNgay, d.soNgay);
-      await sleep(220);
-
-      await fillQuickInput(map.lieuDung, d.lieuDung);
       await fillQuickInput(map.cachDung, d.cachDung);
-      await sleep(100);
+      await sleep(260);
+
+      let lieuDungInputEl = null;
+      if (d.lieuDung) {
+        lieuDungInputEl = resolveLieuDungTextInput(map.lieuDung);
+        if (lieuDungInputEl) {
+          setNativeValue(lieuDungInputEl, String(d.lieuDung), { blur: true });
+          highlight(lieuDungInputEl);
+        } else if (map.lieuDung) {
+          await fillQuickInput(map.lieuDung, d.lieuDung);
+        }
+        await sleep(120);
+      }
 
       if (rxAborted) break;
+
+      if (d.lieuDung && lieuDungInputEl && lieuDungInputEl.value !== String(d.lieuDung)) {
+        setNativeValue(lieuDungInputEl, String(d.lieuDung), { blur: false });
+        await sleep(60);
+      }
 
       const btnChon = document.querySelector(map.btnChon);
       if (!btnChon) {
@@ -3593,7 +3636,7 @@
         preferS2: false,
         exact: ['lieu dung', 'lieu dung thuoc', 'huong dan dung'],
         keywords: ['lieu dung', 'lieudung', 'huong dan su dung', 'chi dan'],
-        reject: ['lieu/lan', 'lieu lan', 'cach dung']
+        reject: ['lieu/lan', 'lieu lan', 'cach dung', 'lieu dung mau', 'lieudungmau', 'lieu dung m']
       },
       {
         group: 'rx',
@@ -4705,7 +4748,7 @@
   }
 
   window.__HIS_AUTOFILL__ = {
-    version: 25,
+    version: 26,
     destroy,
     autoDetectHisFields,
     showToast,
