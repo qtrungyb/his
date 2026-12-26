@@ -2385,6 +2385,32 @@
             <button type="button" data-mode="overwrite">Đè</button>
           </div>
         </div>
+
+        <details class="flat-fold">
+          <summary>
+            <span>Tự động ký số 1 chạm (Alt+K)</span>
+            <svg class="chev" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+          </summary>
+          <div class="flat-fold-body" style="gap:8px; padding-bottom:4px;">
+            <div class="input-group">
+              <label class="input-label" for="signIncludeInput">Chỉ ký các loại phiếu (trống = tất cả)</label>
+              <div id="signIncludeChips" class="icd-chips" style="flex-wrap:wrap; overflow-x:visible; padding-bottom:2px;"></div>
+              <input type="text" id="signIncludeInput" placeholder="VD: Đơn thuốc thường, Phiếu Y lệnh, Chỉ định dịch vụ, 697" />
+            </div>
+            <div class="input-group">
+              <label class="input-label" for="signExcludeInput">Loại phiếu bỏ qua (ưu tiên chặn, dấu phẩy)</label>
+              <input type="text" id="signExcludeInput" placeholder="VD: Đơn thuốc thang, 6556" />
+            </div>
+            <div class="input-group">
+              <label class="input-label" for="signRolesInput">Vai trò ưu tiên trong "Ký nhanh" (dấu phẩy)</label>
+              <input type="text" id="signRolesInput" placeholder="Bác sĩ, Bác sĩ khám bệnh, Bác sĩ điều trị" />
+            </div>
+            <label class="toggle">
+              <input type="checkbox" id="chkSignOnlyOwn" />
+              <span>Chỉ ký phiếu do chính tài khoản tôi tạo</span>
+            </label>
+          </div>
+        </details>
       </div>
 
       <!-- NỐI HIS -->

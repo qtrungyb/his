@@ -1351,6 +1351,18 @@ function applyUiPrefs() {
     b.classList.toggle('active', b.dataset.mode === uiPrefs.fillMode);
   });
   $('chkOverwriteIcdPhu').checked = Boolean(uiPrefs.overwriteIcdPhu);
+  const signCfg = {
+    roles: 'Bác sĩ, Bác sĩ khám bệnh, Bác sĩ điều trị, Bác sĩ kê đơn, Bác sĩ chỉ định',
+    includeTypes: '',
+    excludeTypes: '',
+    onlyOwn: false,
+    ...(uiPrefs.signConfig || {})
+  };
+  if ($('signRolesInput')) $('signRolesInput').value = signCfg.roles;
+  if ($('signIncludeInput')) $('signIncludeInput').value = signCfg.includeTypes;
+  if ($('signExcludeInput')) $('signExcludeInput').value = signCfg.excludeTypes;
+  if ($('chkSignOnlyOwn')) $('chkSignOnlyOwn').checked = Boolean(signCfg.onlyOwn);
+  renderSignIncludeChips(signCfg.includeTypes);
   applyLockMode();
 }
 
@@ -1489,13 +1501,13 @@ async function executeInAllFrames(action, payload = {}) {
   try {
     checkRes = await chrome.scripting.executeScript({
       target,
-      func: () => window.__HIS_AUTOFILL__?.version === 27
+      func: () => window.__HIS_AUTOFILL__?.version === 30
     });
   } catch {
     target = { tabId: tab.id, allFrames: false };
     checkRes = await chrome.scripting.executeScript({
       target,
-      func: () => window.__HIS_AUTOFILL__?.version === 27
+      func: () => window.__HIS_AUTOFILL__?.version === 30
     });
   }
 
@@ -7057,7 +7069,67 @@ $('chkOverwriteIcdPhu').addEventListener('change', async () => {
   uiPrefs.overwriteIcdPhu = $('chkOverwriteIcdPhu').checked;
   await saveUiPrefs();
 });
+const SIGN_DOC_PRESETS = [
+  'Đơn thuốc thường',
+  'Phiếu Y lệnh',
+  'Phiếu chỉ định dịch vụ',
+  'Bảng kê thanh toán 697',
+  'Phiếu khám chuyên khoa',
+  'Đơn thuốc thang',
+  'Bảng kê 6556',
+  'Đơn thuốc mua ngoài'
+];
 
+function parseSignItemsList(raw) {
+  return String(raw || '')
+    .split(/[;,\n]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+function renderSignIncludeChips(rawVal = '') {
+  const bar = $('signIncludeChips');
+  if (!bar) return;
+  const selected = parseSignItemsList(rawVal);
+  const selectedNorms = selected.map((s) => normViSearch(s));
+
+  bar.innerHTML = '';
+  SIGN_DOC_PRESETS.forEach((label) => {
+    const labelNorm = normViSearch(label);
+    const isSelected = selectedNorms.includes(labelNorm);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `icd-chip${isSelected ? ' active' : ''}`;
+    btn.textContent = label;
+    btn.title = isSelected ? `Bấm để bỏ "${label}"` : `Bấm để thêm "${label}" vào danh sách chỉ ký`;
+    btn.addEventListener('click', () => {
+      const current = parseSignItemsList($('signIncludeInput')?.value || '');
+      const idx = current.findIndex((x) => normViSearch(x) === labelNorm);
+      if (idx >= 0) current.splice(idx, 1);
+      else current.push(label);
+      if ($('signIncludeInput')) $('signIncludeInput').value = current.join(', ');
+      saveSignConfigFromUI();
+    });
+    bar.appendChild(btn);
+  });
+}
+
+function saveSignConfigFromUI() {
+  const includeTypes = ($('signIncludeInput')?.value || '').trim();
+  uiPrefs.signConfig = {
+    roles: ($('signRolesInput')?.value || '').trim() || 'Bác sĩ, Bác sĩ khám bệnh, Bác sĩ điều trị',
+    includeTypes,
+    excludeTypes: ($('signExcludeInput')?.value || '').trim(),
+    onlyOwn: Boolean($('chkSignOnlyOwn')?.checked)
+  };
+  renderSignIncludeChips(includeTypes);
+  saveUiPrefs();
+}
+$('signIncludeInput')?.addEventListener('input', () => renderSignIncludeChips($('signIncludeInput').value));
+$('signIncludeInput')?.addEventListener('change', saveSignConfigFromUI);
+$('signRolesInput')?.addEventListener('change', saveSignConfigFromUI);
+$('signExcludeInput')?.addEventListener('change', saveSignConfigFromUI);
+$('chkSignOnlyOwn')?.addEventListener('change', saveSignConfigFromUI);
 $('chkShowTech').addEventListener('change', renderHisMappings);
 
 $('btnPickRxTab').addEventListener('click', () => {
