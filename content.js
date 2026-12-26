@@ -1,5 +1,5 @@
 (() => {
-  if (window.__HIS_AUTOFILL__?.version === 26) return;
+  if (window.__HIS_AUTOFILL__?.version === 27) return;
   try { window.__HIS_AUTOFILL__?.destroy?.(); } catch {}
   try { window.__HIS_AUTOFILL__?.stopPicker?.(); } catch {}
   document.querySelectorAll('#__his_autofill_float_host__').forEach((n) => n.remove());
@@ -4456,12 +4456,93 @@
     return best;
   }
 
+  function findStandaloneRepeatAnchor() {
+    const btnChon = safeFindEl(recState.rxMap?.btnChon);
+    const thuocEl = safeFindEl(recState.rxMap?.thuoc);
+    if (!btnChon || !thuocEl || !isVisible(btnChon)) return null;
+
+    // Ưu tiên đặt ngay dưới ô "Lời dặn" (đúng vị trí phía trên bảng thuốc khi chưa có thuốc nào)
+    let loiDanEl = safeFindEl(recState.rxMap?.loiDan);
+    if (!loiDanEl || !isVisible(loiDanEl)) {
+      const scope = btnChon.closest('.tab-pane, .panel, .card, .modal-content, form') || document;
+      loiDanEl =
+        Array.from(scope.querySelectorAll('input:not([type="hidden"]):not([type="button"]):not([type="submit"]), textarea')).find(
+          (el) => {
+            if (!isVisible(el)) return false;
+            const meta = normViText(`${el.id || ''} ${el.name || ''} ${el.placeholder || ''} ${extractLabel(el)}`);
+            return meta.includes('loi dan') || meta.includes('loidan');
+          }
+        ) || null;
+    }
+
+    if (loiDanEl && isVisible(loiDanEl)) {
+      return loiDanEl.closest('.input-group') || loiDanEl;
+    }
+
+    // Dự phòng nếu trang không có ô Lời dặn: đặt dưới hàng chứa nút Chọn
+    return btnChon.closest('.row, .form-group') || btnChon.parentElement || btnChon;
+  }
+
+  function upsertRepeatPrevRxButton(bar, entry) {
+    const repText = `Kê lại đơn cũ (${entry.drugs.length})`;
+    const repTitle = `Kê lại ${entry.drugs.length} thuốc từ đơn cũ của ${entry.patient?.name || 'bệnh nhân này'}`;
+    let repBtn = bar.querySelector('[data-his-af-btn="repeat-prev-rx"]');
+
+    if (!repBtn) {
+      repBtn = document.createElement('button');
+      repBtn.type = 'button';
+      repBtn.dataset.hisAfBtn = 'repeat-prev-rx';
+      repBtn.innerHTML =
+        `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:-1px;margin-right:4px;"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg><span class="his-rep-lbl">${repText}</span>`;
+      Object.assign(repBtn.style, {
+        display: 'inline-flex',
+        alignItems: 'center',
+        padding: '2px 9px',
+        borderRadius: '6px',
+        border: '1px solid rgba(5,150,105,0.38)',
+        background: 'rgba(5,150,105,0.1)',
+        color: '#047857',
+        fontSize: '11.5px',
+        fontWeight: '600',
+        lineHeight: '1.5',
+        whiteSpace: 'nowrap',
+        cursor: 'pointer'
+      });
+      repBtn.addEventListener('mouseenter', () => {
+        repBtn.style.background = '#059669';
+        repBtn.style.color = '#fff';
+      });
+      repBtn.addEventListener('mouseleave', () => {
+        repBtn.style.background = 'rgba(5,150,105,0.1)';
+        repBtn.style.color = '#047857';
+      });
+      repBtn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        repBtn.disabled = true;
+        repBtn.style.opacity = '0.6';
+        chrome.runtime.sendMessage({ type: 'HIS_RUN_PREV_RX' }, () => {
+          repBtn.disabled = false;
+          repBtn.style.opacity = '1';
+        });
+      });
+      bar.prepend(repBtn);
+    }
+
+    const repLbl = repBtn.querySelector('.his-rep-lbl');
+    if (repLbl) repLbl.textContent = repText;
+    repBtn.title = repTitle;
+  }
+
   function ensureCopyOldRxButtons() {
-    // Dọn nút kiểu cũ bị gắn lệch cạnh nút Chọn (nếu còn sót)
     document.querySelectorAll('[data-his-af-inline="repeat-prev-rx"]').forEach((n) => n.remove());
 
     if (!orderBtnLoggedIn) {
-      document.querySelectorAll('[data-his-af-inline="copy-prev-rx"], [data-his-af-inline="rx-action-bar"]').forEach((n) => n.remove());
+      document
+        .querySelectorAll(
+          '[data-his-af-inline="copy-prev-rx"], [data-his-af-inline="rx-action-bar"], [data-his-af-inline="rx-action-bar-standalone"]'
+        )
+        .forEach((n) => n.remove());
       return;
     }
 
@@ -4479,11 +4560,13 @@
     }
 
     const activeRepeatTbl = prevRxMatchedCache?.drugs?.length ? findActiveRxTableForRepeat(rxTables) : null;
+    let repeatMountedOnTable = false;
 
     for (const { tbl, info, anchorEl } of rxTables) {
       const drugs = extractDrugsFromTable(tbl, info, '');
       const showCopy = drugs.length > 0;
       const showRepeat = Boolean(activeRepeatTbl && activeRepeatTbl === tbl && prevRxMatchedCache?.drugs?.length);
+      if (showRepeat) repeatMountedOnTable = true;
 
       let bar = anchorEl.previousElementSibling?.matches?.('[data-his-af-inline="rx-action-bar"], [data-his-af-inline="copy-prev-rx"]')
         ? anchorEl.previousElementSibling
@@ -4510,55 +4593,10 @@
       }
 
       // 1. Nút bên trái: ⚡ Kê lại đơn cũ
-      let repBtn = bar.querySelector('[data-his-af-btn="repeat-prev-rx"]');
       if (showRepeat) {
-        const repText = `Kê lại đơn cũ (${prevRxMatchedCache.drugs.length})`;
-        const repTitle = `Kê lại ${prevRxMatchedCache.drugs.length} thuốc từ đơn cũ của ${prevRxMatchedCache.patient?.name || 'bệnh nhân này'}`;
-        if (!repBtn) {
-          repBtn = document.createElement('button');
-          repBtn.type = 'button';
-          repBtn.dataset.hisAfBtn = 'repeat-prev-rx';
-          repBtn.innerHTML =
-            `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:-1px;margin-right:4px;"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg><span class="his-rep-lbl">${repText}</span>`;
-          Object.assign(repBtn.style, {
-            display: 'inline-flex',
-            alignItems: 'center',
-            padding: '2px 9px',
-            borderRadius: '6px',
-            border: '1px solid rgba(5,150,105,0.38)',
-            background: 'rgba(5,150,105,0.1)',
-            color: '#047857',
-            fontSize: '11.5px',
-            fontWeight: '600',
-            lineHeight: '1.5',
-            whiteSpace: 'nowrap',
-            cursor: 'pointer'
-          });
-          repBtn.addEventListener('mouseenter', () => {
-            repBtn.style.background = '#059669';
-            repBtn.style.color = '#fff';
-          });
-          repBtn.addEventListener('mouseleave', () => {
-            repBtn.style.background = 'rgba(5,150,105,0.1)';
-            repBtn.style.color = '#047857';
-          });
-          repBtn.addEventListener('click', (e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            repBtn.disabled = true;
-            repBtn.style.opacity = '0.6';
-            chrome.runtime.sendMessage({ type: 'HIS_RUN_PREV_RX' }, () => {
-              repBtn.disabled = false;
-              repBtn.style.opacity = '1';
-            });
-          });
-          bar.prepend(repBtn);
-        }
-        const repLbl = repBtn.querySelector('.his-rep-lbl');
-        if (repLbl) repLbl.textContent = repText;
-        repBtn.title = repTitle;
+        upsertRepeatPrevRxButton(bar, prevRxMatchedCache);
       } else {
-        repBtn?.remove();
+        bar.querySelector('[data-his-af-btn="repeat-prev-rx"]')?.remove();
       }
 
       // 2. Nút bên phải: Chép đơn cũ
@@ -4575,6 +4613,7 @@
           Object.assign(copyBtn.style, {
             display: 'inline-flex',
             alignItems: 'center',
+            marginLeft: 'auto',
             padding: '2px 9px',
             borderRadius: '6px',
             border: '1px solid rgba(217,119,6,0.38)',
@@ -4633,6 +4672,36 @@
       } else {
         copyBtn?.remove();
       }
+    }
+
+    // 3. Khi đơn mới chưa kê thuốc nào (chưa có bảng thuốc hiển thị) -> gắn nút ⚡ Kê lại đơn cũ ngay dưới ô Lời dặn
+    if (!repeatMountedOnTable && prevRxMatchedCache?.drugs?.length) {
+      const anchor = findStandaloneRepeatAnchor();
+      if (anchor) {
+        let standaloneBar = anchor.nextElementSibling?.matches?.('[data-his-af-inline="rx-action-bar-standalone"]')
+          ? anchor.nextElementSibling
+          : null;
+        document.querySelectorAll('[data-his-af-inline="rx-action-bar-standalone"]').forEach((n) => {
+          if (n !== standaloneBar) n.remove();
+        });
+        if (!standaloneBar) {
+          standaloneBar = document.createElement('div');
+          standaloneBar.dataset.hisAfInline = 'rx-action-bar-standalone';
+          Object.assign(standaloneBar.style, {
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'flex-start',
+            width: '100%',
+            margin: '6px 0 4px'
+          });
+          anchor.insertAdjacentElement('afterend', standaloneBar);
+        }
+        upsertRepeatPrevRxButton(standaloneBar, prevRxMatchedCache);
+      } else {
+        document.querySelectorAll('[data-his-af-inline="rx-action-bar-standalone"]').forEach((n) => n.remove());
+      }
+    } else {
+      document.querySelectorAll('[data-his-af-inline="rx-action-bar-standalone"]').forEach((n) => n.remove());
     }
   }
 
@@ -4699,7 +4768,11 @@
   };
   const onOrderVisChange = () => {
     if (document.visibilityState === 'hidden') pushOrderCacheNow();
+    else refreshInlineRepeatRxButton(true);
   };
+  const onOrderWindowFocus = () => refreshInlineRepeatRxButton(true);
+  window.addEventListener('focus', onOrderWindowFocus);
+  cleanupTasks.push(() => window.removeEventListener('focus', onOrderWindowFocus));
   chrome.storage.onChanged.addListener(onOrderAuthChange);
   document.addEventListener('input', onOrderTextareaInput, true);
   document.addEventListener('visibilitychange', onOrderVisChange, true);
@@ -4744,11 +4817,15 @@
     floatHost?.remove();
     floatHost = null;
     floatShadow = null;
-	document.querySelectorAll('[data-his-af-inline="rx-action-bar"], [data-his-af-inline="copy-prev-rx"], [data-his-af-inline="repeat-prev-rx"]').forEach((n) => n.remove());
+	document
+      .querySelectorAll(
+        '[data-his-af-inline="rx-action-bar"], [data-his-af-inline="rx-action-bar-standalone"], [data-his-af-inline="copy-prev-rx"], [data-his-af-inline="repeat-prev-rx"]'
+      )
+      .forEach((n) => n.remove());
   }
 
   window.__HIS_AUTOFILL__ = {
-    version: 26,
+    version: 27,
     destroy,
     autoDetectHisFields,
     showToast,

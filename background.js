@@ -120,13 +120,13 @@ async function ensureContentScript(tabId) {
   try {
     checkRes = await chrome.scripting.executeScript({
       target,
-      func: () => window.__HIS_AUTOFILL__?.version === 26
+      func: () => window.__HIS_AUTOFILL__?.version === 27
     });
   } catch {
     target = { tabId, allFrames: false };
     checkRes = await chrome.scripting.executeScript({
       target,
-      func: () => window.__HIS_AUTOFILL__?.version === 26
+      func: () => window.__HIS_AUTOFILL__?.version === 27
     });
   }
 
@@ -307,7 +307,18 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
     }
   } catch {}
 });
-
+chrome.tabs.onActivated.addListener(async ({ tabId }) => {
+  await originsReady;
+  const tab = await chrome.tabs.get(tabId).catch(() => null);
+  if (!tab?.url) return;
+  try {
+    const origin = new URL(tab.url).origin;
+    if (knownHisOrigins.has(origin)) {
+      await ensureContentScript(tabId).catch(() => {});
+      chrome.tabs.sendMessage(tabId, { type: 'HIS_PREV_RX_UPDATED' }).catch(() => {});
+    }
+  } catch {}
+});
 async function getTabPatientIdentity(tabId) {
   try {
     const res = await execAllFrames(tabId, 'extractPatientIdentity');
