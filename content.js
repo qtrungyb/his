@@ -1,5 +1,5 @@
 (() => {
-  if (window.__HIS_AUTOFILL__?.version === 30) return;
+  if (window.__HIS_AUTOFILL__?.version === 31) return;
   try { window.__HIS_AUTOFILL__?.destroy?.(); } catch {}
   try { window.__HIS_AUTOFILL__?.stopPicker?.(); } catch {}
   document.querySelectorAll('#__his_autofill_float_host__').forEach((n) => n.remove());
@@ -4809,15 +4809,17 @@
     return { modal: document.body, quickBtn };
   }
 
+  const SIGN_STATUS_RE = /\b(chua ky|dang ky|da ky|da huy|huy ky|tu choi)\b/;
+
   function findSignTableGroupTitle(tbl) {
     let cur = tbl;
-    for (let depth = 0; depth < 3 && cur?.parentElement; depth++) {
+    for (let depth = 0; depth < 4 && cur?.parentElement; depth++) {
       let prev = cur.previousElementSibling;
       let steps = 0;
-      while (prev && steps < 3) {
+      while (prev && steps < 4) {
         if (!prev.querySelector('table')) {
           const txt = cleanLabel(prev.textContent || '');
-          if (txt && txt.length >= 3 && txt.length <= 120) return txt;
+          if (txt && txt.length >= 2 && txt.length <= 140) return txt;
         }
         prev = prev.previousElementSibling;
         steps++;
@@ -4827,72 +4829,250 @@
     return 'Nhóm phiếu';
   }
 
-  function collectSignGroups(modal, { includeList = [], excludeList = [], onlyOwn = false, ownNameNorm = '' } = {}) {
-    if (!modal) return [];
-    const tables = Array.from(modal.querySelectorAll('table')).filter((t) => isVisible(t));
-    const groups = [];
-
-    tables.forEach((tbl, tIdx) => {
-      const headerRow = tbl.querySelector('thead tr:last-child') || tbl.querySelector('thead tr') || tbl.querySelector('tr');
-      if (!headerRow) return;
-      const heads = Array.from(headerRow.children).map((c) => normViText(c.textContent));
-
+  function detectSignTableHeader(tbl) {
+    const parseHeads = (tr) => {
+      if (!tr || !tr.children?.length) return null;
+      const heads = Array.from(tr.children).map((c) => normViText(c.textContent));
       const nameCol = heads.findIndex((h) => h.includes('ten phieu') || h.includes('ten tai lieu') || h.includes('phieu'));
       const creatorCol = heads.findIndex((h) => h.includes('nguoi tao'));
       const statusCol = heads.findIndex((h) => h.includes('trang thai'));
-      if (nameCol < 0 || statusCol < 0) return;
+      if (nameCol >= 0 || statusCol >= 0) {
+        return { headerRow: tr, nameCol, creatorCol, statusCol };
+      }
+      return null;
+    };
 
-      const groupTitle = findSignTableGroupTitle(tbl);
+    // 1. Tiêu đề nằm ngay trong <thead> hoặc 2 hàng đầu của bảng
+    const inTableRows = [
+      ...Array.from(tbl.querySelectorAll(':scope > thead > tr')),
+      ...Array.from(tbl.rows || []).slice(0, 2)
+    ];
+    for (const tr of inTableRows) {
+      const hit = parseHeads(tr);
+      if (hit) return { ...hit, anchorTable: tbl };
+    }
+
+    // 2. Bảng tách 2 thẻ <table> (bảng tiêu đề ở trên + bảng dữ liệu ở dưới)
+    let cur = tbl;
+    for (let depth = 0; depth < 3 && cur?.parentElement && cur.parentElement !== document.body; depth++) {
+      let prev = cur.previousElementSibling;
+      let steps = 0;
+      while (prev && steps < 4) {
+        const candTables = prev.tagName === 'TABLE' ? [prev] : Array.from(prev.querySelectorAll('table'));
+        for (const ht of candTables) {
+          if (ht === tbl) continue;
+          const hRows = [
+            ...Array.from(ht.querySelectorAll(':scope > thead > tr')),
+            ...Array.from(ht.rows || []).slice(0, 2)
+          ];
+          for (const tr of hRows) {
+            const hit = parseHeads(tr);
+            if (hit) return { ...hit, headerRow: null, anchorTable: ht };
+          }
+        }
+        prev = prev.previousElementSibling;
+        steps++;
+      }
+      cur = cur.parentElement;
+    }
+
+    return { headerRow: null, nameCol: -1, creatorCol: -1, statusCol: -1, anchorTable: tbl };
+  }
+
+  function extractSignRowInfo(tr, headInfo) {
+    const cells = Array.from(tr.cells || []);
+    if (!cells.length) return null;
+    const rawTexts = cells.map((c) => cleanLabel(c.textContent || ''));
+    const norms = rawTexts.map((t) => normViText(t));
+
+    // 1. Tìm trực tiếp ô chứa trạng thái (không bị lệch bởi colspan hay cột checkbox riêng)
+    let stIdx = -1;
+    if (headInfo.statusCol >= 0 && headInfo.statusCol < norms.length && SIGN_STATUS_RE.test(norms[headInfo.statusCol])) {
+      stIdx = headInfo.statusCol;
+    } else {
+      for (let i = norms.length - 1; i >= 0; i--) {
+        if (SIGN_STATUS_RE.test(norms[i])) {
+          stIdx = i;
+          break;
+        }
+      }
+    }
+    const statusNorm = stIdx >= 0 ? norms[stIdx] : normViText(tr.textContent || '');
+
+    // 2. Tìm ô Người tạo (tự bù độ lệch cột nếu có colspan)
+    let crIdx = -1;
+    if (stIdx >= 1 && headInfo.creatorCol >= 0 && headInfo.statusCol >= 0) {
+      const shifted = headInfo.creatorCol + (stIdx - headInfo.statusCol);
+      if (shifted >= 0 && shifted < norms.length && shifted !== stIdx && norms[shifted]) {
+        crIdx = shifted;
+      }
+    }
+    if (crIdx < 0 && headInfo.creatorCol >= 0 && headInfo.creatorCol < norms.length && headInfo.creatorCol !== stIdx) {
+      crIdx = headInfo.creatorCol;
+    }
+    if (crIdx < 0 && stIdx >= 2 && norms[stIdx - 1]) {
+      crIdx = stIdx - 1;
+    }
+
+    // 3. Tìm ô Tên phiếu
+    let nmIdx = -1;
+    if (
+      headInfo.nameCol >= 0 &&
+      headInfo.nameCol < norms.length &&
+      headInfo.nameCol !== stIdx &&
+      headInfo.nameCol !== crIdx &&
+      norms[headInfo.nameCol]
+    ) {
+      nmIdx = headInfo.nameCol;
+    } else {
+      let bestLen = 0;
+      for (let i = 0; i < norms.length; i++) {
+        if (i === stIdx || i === crIdx) continue;
+        if (norms[i].length > bestLen) {
+          bestLen = norms[i].length;
+          nmIdx = i;
+        }
+      }
+    }
+
+    return {
+      docName: nmIdx >= 0 ? rawTexts[nmIdx] : '',
+      creator: crIdx >= 0 ? rawTexts[crIdx] : '',
+      statusNorm
+    };
+  }
+
+  function collectSignGroups(modal, { includeList = [], excludeList = [], onlyOwn = false, ownNameNorm = '' } = {}) {
+    const groups = [];
+    const stats = { tables: 0, checkboxes: 0, rawPending: 0, filteredByInclude: 0, filteredByExclude: 0, filteredByOwn: 0 };
+    groups._stats = stats;
+    if (!modal) return groups;
+
+    const evalRow = (cb, tr, docName, creator, statusNorm, groupTitle, groupNorm, isExcludedGroup, isIncludedGroup) => {
+      if (!cb || cb.disabled) return null;
+      stats.checkboxes++;
+      if (!statusNorm.includes('chua ky')) return null;
+      stats.rawPending++;
+
+      const docNorm = normViText(docName);
+      if (isExcludedGroup || excludeList.some((ex) => matchesSignKeyword(docNorm, ex))) {
+        stats.filteredByExclude++;
+        return null;
+      }
+      if (includeList.length > 0 && !isIncludedGroup && !includeList.some((inc) => matchesSignKeyword(docNorm, inc))) {
+        stats.filteredByInclude++;
+        return null;
+      }
+      if (onlyOwn && ownNameNorm && creator) {
+        const cNorm = normViText(creator);
+        if (!cNorm.includes(ownNameNorm) && !ownNameNorm.includes(cNorm)) {
+          stats.filteredByOwn++;
+          return null;
+        }
+      }
+
+      return { tr, cb, docName, creator, rowKey: `${groupNorm}||${docNorm}` };
+    };
+
+    // 1. Quét chuẩn theo các thẻ <table> trong modal
+    const tables = Array.from(modal.querySelectorAll('table')).filter((t) => isVisible(t));
+    stats.tables = tables.length;
+
+    tables.forEach((tbl, tIdx) => {
+      const headInfo = detectSignTableHeader(tbl);
+      let bodyRows = tbl.tBodies?.length
+        ? Array.from(tbl.tBodies).flatMap((tb) => Array.from(tb.rows))
+        : Array.from(tbl.rows || []);
+      if (headInfo.headerRow) bodyRows = bodyRows.filter((r) => r !== headInfo.headerRow);
+      if (!bodyRows.length) return;
+
+      const groupTitle = findSignTableGroupTitle(headInfo.anchorTable || tbl);
       const groupNorm = normViText(groupTitle);
       const isExcludedGroup = excludeList.some((ex) => matchesSignKeyword(groupNorm, ex));
       const isIncludedGroup = includeList.length > 0 && includeList.some((inc) => matchesSignKeyword(groupNorm, inc));
 
-      const bodyRows = tbl.tBodies?.length
-        ? Array.from(tbl.tBodies).flatMap((tb) => Array.from(tb.rows))
-        : Array.from(tbl.rows || []).filter((r) => r !== headerRow);
-
       const eligibleRows = [];
       bodyRows.forEach((tr) => {
         if (!isVisible(tr)) return;
+        if (tr.querySelector('th') && !tr.querySelector('td')) return;
         const cb = tr.querySelector('input[type="checkbox"]');
-        if (!cb || cb.disabled) return;
+        if (!cb) return;
 
-        const cells = Array.from(tr.cells);
-        const docName = cleanLabel(cells[nameCol]?.textContent || '');
-        const creator = creatorCol >= 0 ? cleanLabel(cells[creatorCol]?.textContent || '') : '';
-        const statusNorm = normViText(cells[statusCol]?.textContent || '');
-
-        // Chỉ ký dòng "Chưa ký" (tuyệt đối không chạm "Đã ký" và "Đang ký")
-        if (!statusNorm.includes('chua ky')) return;
-
-        const docNorm = normViText(docName);
-        if (isExcludedGroup || excludeList.some((ex) => matchesSignKeyword(docNorm, ex))) return;
-
-        if (includeList.length > 0 && !isIncludedGroup && !includeList.some((inc) => matchesSignKeyword(docNorm, inc))) {
-          return;
-        }
-
-        if (onlyOwn && ownNameNorm && creator) {
-          const cNorm = normViText(creator);
-          if (!cNorm.includes(ownNameNorm) && !ownNameNorm.includes(cNorm)) return;
-        }
-
-        eligibleRows.push({
-          tr,
+        const info = extractSignRowInfo(tr, headInfo);
+        if (!info) return;
+        const rowObj = evalRow(
           cb,
-          docName,
-          creator,
-          rowKey: `${groupNorm}||${docNorm}`
-        });
+          tr,
+          info.docName,
+          info.creator,
+          info.statusNorm,
+          groupTitle,
+          groupNorm,
+          isExcludedGroup,
+          isIncludedGroup
+        );
+        if (rowObj) eligibleRows.push(rowObj);
       });
 
-      groups.push({
-        groupKey: `${groupNorm}#${tIdx}`,
-        groupTitle,
-        table: tbl,
-        eligibleRows
-      });
+      if (eligibleRows.length > 0) {
+        groups.push({
+          groupKey: `${groupNorm}#${tIdx}`,
+          groupTitle,
+          table: tbl,
+          eligibleRows
+        });
+      }
     });
+
+    // 2. Dự phòng: trường hợp modal dựng danh sách bằng <div> thay vì <table>
+    if (stats.checkboxes === 0) {
+      const allCbs = Array.from(modal.querySelectorAll('input[type="checkbox"]')).filter((cb) => !cb.disabled);
+      const byContainer = new Map();
+      allCbs.forEach((cb) => {
+        const rowEl = cb.closest('tr, [role="row"], li, .row, .list-group-item') || cb.parentElement?.parentElement;
+        if (!rowEl || !isVisible(rowEl)) return;
+        const rowTxt = cleanLabel(rowEl.textContent || '');
+        const rowNorm = normViText(rowTxt);
+        if (!SIGN_STATUS_RE.test(rowNorm)) return;
+
+        const box = rowEl.parentElement || modal;
+        if (!byContainer.has(box)) byContainer.set(box, []);
+        byContainer.get(box).push({ cb, rowEl, rowTxt, rowNorm });
+      });
+
+      let gIdx = 0;
+      byContainer.forEach((items, box) => {
+        const groupTitle = findSignTableGroupTitle(box);
+        const groupNorm = normViText(groupTitle);
+        const isExcludedGroup = excludeList.some((ex) => matchesSignKeyword(groupNorm, ex));
+        const isIncludedGroup = includeList.length > 0 && includeList.some((inc) => matchesSignKeyword(groupNorm, inc));
+        const eligibleRows = [];
+
+        items.forEach(({ cb, rowEl, rowTxt, rowNorm }) => {
+          const rowObj = evalRow(
+            cb,
+            rowEl,
+            rowTxt,
+            '',
+            rowNorm,
+            groupTitle,
+            groupNorm,
+            isExcludedGroup,
+            isIncludedGroup
+          );
+          if (rowObj) eligibleRows.push(rowObj);
+        });
+
+        if (eligibleRows.length > 0) {
+          groups.push({
+            groupKey: `${groupNorm}#div${gIdx++}`,
+            groupTitle,
+            table: box,
+            eligibleRows
+          });
+        }
+      });
+    }
 
     return groups;
   }
@@ -4900,7 +5080,10 @@
   function setCheckboxCheckedNative(cb, targetChecked) {
     if (!cb || cb.disabled) return;
     if (cb.checked === targetChecked) return;
-    cb.click();
+    const clickTarget = isVisible(cb)
+      ? cb
+      : cb.closest('label, .icheckbox, .custom-checkbox, .checkbox') || cb;
+    clickTarget.click();
     if (cb.checked !== targetChecked) {
       cb.checked = targetChecked;
       cb.dispatchEvent(new Event('input', { bubbles: true }));
@@ -5039,11 +5222,11 @@
     trigger.click();
 
     const start = Date.now();
-    while (Date.now() - start < 4500) {
+    while (Date.now() - start < 5000) {
       await sleep(200);
       const found = findSignModal();
-      if (found && found.modal.querySelectorAll('table').length > 0) {
-        await sleep(350);
+      if (found && found.modal.querySelectorAll('input[type="checkbox"]').length > 0) {
+        await sleep(300);
         return true;
       }
     }
@@ -5167,13 +5350,22 @@
     const initialFound = findSignModal();
     if (!initialFound) return { ok: false, msg: 'Không tìm thấy cửa sổ ký số.' };
 
-    const initialGroups = collectSignGroups(initialFound.modal, filterOpts).filter(
-      (g) => g.eligibleRows.length > 0
-    );
+    const initialAllGroups = collectSignGroups(initialFound.modal, filterOpts);
+    const initialGroups = initialAllGroups.filter((g) => g.eligibleRows.length > 0);
     if (!initialGroups.length) {
-      const msg = 'Không có phiếu "Chưa ký" nào phù hợp để ký.';
-      showToast(msg, '#059669');
-      return { ok: true, signedDocs: 0, msg };
+      const st = initialAllGroups._stats || {};
+      let msg = 'Không có phiếu "Chưa ký" nào phù hợp để ký.';
+      if (st.rawPending > 0) {
+        const reasons = [];
+        if (st.filteredByOwn > 0) reasons.push(`khác Người tạo (${st.filteredByOwn})`);
+        if (st.filteredByInclude > 0) reasons.push(`ngoài mục "Chỉ ký" (${st.filteredByInclude})`);
+        if (st.filteredByExclude > 0) reasons.push(`nằm trong mục "Bỏ qua" (${st.filteredByExclude})`);
+        msg = `Có ${st.rawPending} phiếu "Chưa ký" nhưng bị lọc: ${reasons.join(', ')}.`;
+      } else if (st.checkboxes === 0) {
+        msg = `Chưa đọc được ô tích chọn trong cửa sổ ký (${st.tables || 0} bảng).`;
+      }
+      showToast(msg, st.rawPending > 0 ? '#d97706' : '#059669');
+      return { ok: false, signedDocs: 0, msg };
     }
 
     signRunning = true;
@@ -5397,7 +5589,7 @@
   }
 
   window.__HIS_AUTOFILL__ = {
-    version: 30,
+    version: 31,
 	runAutoQuickSign,
     stopAutoQuickSign,
     destroy,

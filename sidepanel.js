@@ -1501,13 +1501,13 @@ async function executeInAllFrames(action, payload = {}) {
   try {
     checkRes = await chrome.scripting.executeScript({
       target,
-      func: () => window.__HIS_AUTOFILL__?.version === 30
+      func: () => window.__HIS_AUTOFILL__?.version === 31
     });
   } catch {
     target = { tabId: tab.id, allFrames: false };
     checkRes = await chrome.scripting.executeScript({
       target,
-      func: () => window.__HIS_AUTOFILL__?.version === 30
+      func: () => window.__HIS_AUTOFILL__?.version === 31
     });
   }
 
