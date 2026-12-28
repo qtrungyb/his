@@ -1,5 +1,5 @@
 (() => {
-  if (window.__HIS_AUTOFILL__?.version === 31) return;
+  if (window.__HIS_AUTOFILL__?.version === 32) return;
   try { window.__HIS_AUTOFILL__?.destroy?.(); } catch {}
   try { window.__HIS_AUTOFILL__?.stopPicker?.(); } catch {}
   document.querySelectorAll('#__his_autofill_float_host__').forEach((n) => n.remove());
@@ -2599,10 +2599,7 @@
           --danger: #dc2626;
           --shadow: 0 8px 24px rgba(15, 23, 42, 0.16), 0 2px 8px rgba(15, 23, 42, 0.08);
           --fab-shadow: 0 4px 14px rgba(37, 99, 235, 0.38), 0 2px 5px rgba(15, 23, 42, 0.16);
-		  --sign: #059669;
-          --sign-soft: rgba(5, 150, 105, 0.11);
-          --sign-ring: rgba(5, 150, 105, 0.28);
-		  
+		  		  
           position: relative;
           width: 40px;
           height: 40px;
@@ -2623,9 +2620,6 @@
           --danger: #ef4444;
           --shadow: 0 12px 32px rgba(0, 0, 0, 0.52), 0 2px 8px rgba(0, 0, 0, 0.32);
           --fab-shadow: 0 4px 16px rgba(37, 99, 235, 0.48), 0 2px 6px rgba(0, 0, 0, 0.42);
-		  --sign: #34d399;
-          --sign-soft: rgba(52, 211, 153, 0.16);
-          --sign-ring: rgba(52, 211, 153, 0.34);
         }
 
         /* Nút tròn nổi 38x38px */
@@ -2719,26 +2713,7 @@
         }
         .menu-head-l { display: inline-flex; align-items: center; gap: 5px; color: var(--text); }
         .menu-head-ico { color: var(--accent); display: inline-flex; }
-        .head-sign {
-          all: unset;
-          box-sizing: border-box;
-          cursor: pointer;
-          display: inline-flex;
-          align-items: center;
-          gap: 4px;
-          padding: 3px 8px;
-          border-radius: 6px;
-          font-size: 11px;
-          font-weight: 600;
-          line-height: 1.3;
-          color: var(--sign);
-          background: var(--sign-soft);
-          border: 1px solid var(--sign-ring);
-          transition: background 0.12s, color 0.12s, border-color 0.12s, transform 0.08s;
-        }
-        .head-sign:hover { background: #059669; color: #fff; border-color: transparent; }
-        .head-sign:active { transform: scale(0.96); }
-
+        
         .list {
           padding: 5px;
           display: flex;
@@ -2865,10 +2840,7 @@
                        <span class="menu-head-ico"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg></span>
                        <span>Chạy nhanh</span>
                      </span>
-                     <button type="button" class="head-sign" id="fSign" title="Tự động ký số lần lượt từng loại phiếu (Alt+K)">
-                       <svg width="11.5" height="11.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
-                       <span>Ký số</span>
-                     </button>
+                     <span>Alt+1..5</span>
                    </div>
                    <div class="list">${listHtml}</div>
                  </div>
@@ -2907,13 +2879,6 @@
     floatShadow.getElementById('fStop')?.addEventListener('click', (e) => {
       e.stopPropagation();
       chrome.runtime.sendMessage({ type: 'HIS_STOP_COMBO' });
-    });
-
-    floatShadow.getElementById('fSign')?.addEventListener('click', (e) => {
-      e.stopPropagation();
-      cancelFloatHoverClose();
-      setFloatMenuOpen(false);
-      chrome.runtime.sendMessage({ type: 'HIS_AUTO_SIGN' });
     });
 
     // Kéo thả tự do (neo đúng mép gần nhất để không trôi khi đóng/mở Side Panel)
@@ -3061,12 +3026,6 @@
 
   const onHotkeyKeyDown = (e) => {
     if (isPicking || !e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
-    if (e.code === 'KeyK') {
-      e.preventDefault();
-      e.stopPropagation();
-      chrome.runtime.sendMessage({ type: 'HIS_AUTO_SIGN' });
-      return;
-    }
     const match = /^Digit([1-5])$/.exec(e.code);
     if (!match) return;
 
@@ -4734,796 +4693,26 @@
   };
   chrome.runtime.onMessage.addListener(onPrevRxUpdatedMsg);
   cleanupTasks.push(() => chrome.runtime.onMessage.removeListener(onPrevRxUpdatedMsg));
-  // =========================================================================
-  // 12C. TỰ ĐỘNG KÝ SỐ 1 CHẠM (TÁCH RIÊNG TỪNG LOẠI PHIẾU TRONG MODAL KÝ SỐ)
-  // =========================================================================
-
-  const DEFAULT_SIGN_CONFIG = {
-    roles: 'Bác sĩ, Bác sĩ khám bệnh, Bác sĩ điều trị, Bác sĩ kê đơn, Bác sĩ chỉ định',
-    includeTypes: '',
-    excludeTypes: '',
-    onlyOwn: false
-  };
-
-  let cachedSignConfig = { ...DEFAULT_SIGN_CONFIG };
-  let cachedSignOwnName = '';
-  let signRunning = false;
-  let signAborted = false;
-  let signProgressText = '';
-
-  function normalizeSignFilterKeyword(raw) {
-    const kw = normViText(raw);
-    if (!kw) return '';
-    const core = kw.replace(/^(?:phieu|bang ke thanh toan|bang ke|danh sach)\s+/i, '').trim();
-    if (core.length >= 3 && !['kham', 'thuoc', 'don', 'benh'].includes(core)) {
-      return core;
-    }
-    return kw;
-  }
-
-  function matchesSignKeyword(textNorm, kwNorm) {
-    if (!textNorm || !kwNorm) return false;
-    if (textNorm.includes(kwNorm)) return true;
-    const core = normalizeSignFilterKeyword(kwNorm);
-    return Boolean(core && textNorm.includes(core));
-  }
-
-  function parseSignFilterOpts(cfg = cachedSignConfig, ownName = cachedSignOwnName) {
-    const merged = { ...DEFAULT_SIGN_CONFIG, ...(cfg || {}) };
-    return {
-      preferredRoles: String(merged.roles || DEFAULT_SIGN_CONFIG.roles)
-        .split(/[;,\n]+/)
-        .map((s) => normViText(s))
-        .filter(Boolean),
-      includeList: String(merged.includeTypes || '')
-        .split(/[;,\n]+/)
-        .map((s) => normViText(s))
-        .filter(Boolean),
-      excludeList: String(merged.excludeTypes || '')
-        .split(/[;,\n]+/)
-        .map((s) => normViText(s))
-        .filter(Boolean),
-      onlyOwn: Boolean(merged.onlyOwn),
-      ownNameNorm: normViText(ownName || '')
-    };
-  }
-
-  function findSignModal() {
-    const quickBtn = Array.from(document.querySelectorAll('button, a.btn, [role="button"]')).find((el) => {
-      if (!isVisible(el)) return false;
-      const txt = normViText(el.textContent || el.value || '');
-      return txt === 'ky nhanh' || txt.startsWith('ky nhanh ');
-    });
-    if (!quickBtn) return null;
-
-    let cur = quickBtn.parentElement;
-    while (cur && cur !== document.body) {
-      const txt = normViText(cur.textContent || '');
-      if (txt.includes('danh sach tai lieu ky so') || cur.querySelectorAll('table').length >= 1) {
-        if (cur.matches('.modal, .modal-dialog, .modal-content, [role="dialog"], .k-window') || txt.includes('danh sach tai lieu ky so')) {
-          return { modal: cur, quickBtn };
-        }
-      }
-      cur = cur.parentElement;
-    }
-    return { modal: document.body, quickBtn };
-  }
-
-  const SIGN_STATUS_RE = /\b(chua ky|dang ky|da ky|da huy|huy ky|tu choi)\b/;
-
-  function findSignTableGroupTitle(tbl) {
-    let cur = tbl;
-    for (let depth = 0; depth < 4 && cur?.parentElement; depth++) {
-      let prev = cur.previousElementSibling;
-      let steps = 0;
-      while (prev && steps < 4) {
-        if (!prev.querySelector('table')) {
-          const txt = cleanLabel(prev.textContent || '');
-          if (txt && txt.length >= 2 && txt.length <= 140) return txt;
-        }
-        prev = prev.previousElementSibling;
-        steps++;
-      }
-      cur = cur.parentElement;
-    }
-    return 'Nhóm phiếu';
-  }
-
-  function detectSignTableHeader(tbl) {
-    const parseHeads = (tr) => {
-      if (!tr || !tr.children?.length) return null;
-      const heads = Array.from(tr.children).map((c) => normViText(c.textContent));
-      const nameCol = heads.findIndex((h) => h.includes('ten phieu') || h.includes('ten tai lieu') || h.includes('phieu'));
-      const creatorCol = heads.findIndex((h) => h.includes('nguoi tao'));
-      const statusCol = heads.findIndex((h) => h.includes('trang thai'));
-      if (nameCol >= 0 || statusCol >= 0) {
-        return { headerRow: tr, nameCol, creatorCol, statusCol };
-      }
-      return null;
-    };
-
-    // 1. Tiêu đề nằm ngay trong <thead> hoặc 2 hàng đầu của bảng
-    const inTableRows = [
-      ...Array.from(tbl.querySelectorAll(':scope > thead > tr')),
-      ...Array.from(tbl.rows || []).slice(0, 2)
-    ];
-    for (const tr of inTableRows) {
-      const hit = parseHeads(tr);
-      if (hit) return { ...hit, anchorTable: tbl };
-    }
-
-    // 2. Bảng tách 2 thẻ <table> (bảng tiêu đề ở trên + bảng dữ liệu ở dưới)
-    let cur = tbl;
-    for (let depth = 0; depth < 3 && cur?.parentElement && cur.parentElement !== document.body; depth++) {
-      let prev = cur.previousElementSibling;
-      let steps = 0;
-      while (prev && steps < 4) {
-        const candTables = prev.tagName === 'TABLE' ? [prev] : Array.from(prev.querySelectorAll('table'));
-        for (const ht of candTables) {
-          if (ht === tbl) continue;
-          const hRows = [
-            ...Array.from(ht.querySelectorAll(':scope > thead > tr')),
-            ...Array.from(ht.rows || []).slice(0, 2)
-          ];
-          for (const tr of hRows) {
-            const hit = parseHeads(tr);
-            if (hit) return { ...hit, headerRow: null, anchorTable: ht };
-          }
-        }
-        prev = prev.previousElementSibling;
-        steps++;
-      }
-      cur = cur.parentElement;
-    }
-
-    return { headerRow: null, nameCol: -1, creatorCol: -1, statusCol: -1, anchorTable: tbl };
-  }
-
-  function extractSignRowInfo(tr, headInfo) {
-    const cells = Array.from(tr.cells || []);
-    if (!cells.length) return null;
-    const rawTexts = cells.map((c) => cleanLabel(c.textContent || ''));
-    const norms = rawTexts.map((t) => normViText(t));
-
-    // 1. Tìm trực tiếp ô chứa trạng thái (không bị lệch bởi colspan hay cột checkbox riêng)
-    let stIdx = -1;
-    if (headInfo.statusCol >= 0 && headInfo.statusCol < norms.length && SIGN_STATUS_RE.test(norms[headInfo.statusCol])) {
-      stIdx = headInfo.statusCol;
-    } else {
-      for (let i = norms.length - 1; i >= 0; i--) {
-        if (SIGN_STATUS_RE.test(norms[i])) {
-          stIdx = i;
-          break;
-        }
-      }
-    }
-    const statusNorm = stIdx >= 0 ? norms[stIdx] : normViText(tr.textContent || '');
-
-    // 2. Tìm ô Người tạo (tự bù độ lệch cột nếu có colspan)
-    let crIdx = -1;
-    if (stIdx >= 1 && headInfo.creatorCol >= 0 && headInfo.statusCol >= 0) {
-      const shifted = headInfo.creatorCol + (stIdx - headInfo.statusCol);
-      if (shifted >= 0 && shifted < norms.length && shifted !== stIdx && norms[shifted]) {
-        crIdx = shifted;
-      }
-    }
-    if (crIdx < 0 && headInfo.creatorCol >= 0 && headInfo.creatorCol < norms.length && headInfo.creatorCol !== stIdx) {
-      crIdx = headInfo.creatorCol;
-    }
-    if (crIdx < 0 && stIdx >= 2 && norms[stIdx - 1]) {
-      crIdx = stIdx - 1;
-    }
-
-    // 3. Tìm ô Tên phiếu
-    let nmIdx = -1;
-    if (
-      headInfo.nameCol >= 0 &&
-      headInfo.nameCol < norms.length &&
-      headInfo.nameCol !== stIdx &&
-      headInfo.nameCol !== crIdx &&
-      norms[headInfo.nameCol]
-    ) {
-      nmIdx = headInfo.nameCol;
-    } else {
-      let bestLen = 0;
-      for (let i = 0; i < norms.length; i++) {
-        if (i === stIdx || i === crIdx) continue;
-        if (norms[i].length > bestLen) {
-          bestLen = norms[i].length;
-          nmIdx = i;
-        }
-      }
-    }
-
-    return {
-      docName: nmIdx >= 0 ? rawTexts[nmIdx] : '',
-      creator: crIdx >= 0 ? rawTexts[crIdx] : '',
-      statusNorm
-    };
-  }
-
-  function collectSignGroups(modal, { includeList = [], excludeList = [], onlyOwn = false, ownNameNorm = '' } = {}) {
-    const groups = [];
-    const stats = { tables: 0, checkboxes: 0, rawPending: 0, filteredByInclude: 0, filteredByExclude: 0, filteredByOwn: 0 };
-    groups._stats = stats;
-    if (!modal) return groups;
-
-    const evalRow = (cb, tr, docName, creator, statusNorm, groupTitle, groupNorm, isExcludedGroup, isIncludedGroup) => {
-      if (!cb || cb.disabled) return null;
-      stats.checkboxes++;
-      if (!statusNorm.includes('chua ky')) return null;
-      stats.rawPending++;
-
-      const docNorm = normViText(docName);
-      if (isExcludedGroup || excludeList.some((ex) => matchesSignKeyword(docNorm, ex))) {
-        stats.filteredByExclude++;
-        return null;
-      }
-      if (includeList.length > 0 && !isIncludedGroup && !includeList.some((inc) => matchesSignKeyword(docNorm, inc))) {
-        stats.filteredByInclude++;
-        return null;
-      }
-      if (onlyOwn && ownNameNorm && creator) {
-        const cNorm = normViText(creator);
-        if (!cNorm.includes(ownNameNorm) && !ownNameNorm.includes(cNorm)) {
-          stats.filteredByOwn++;
-          return null;
-        }
-      }
-
-      return { tr, cb, docName, creator, rowKey: `${groupNorm}||${docNorm}` };
-    };
-
-    // 1. Quét chuẩn theo các thẻ <table> trong modal
-    const tables = Array.from(modal.querySelectorAll('table')).filter((t) => isVisible(t));
-    stats.tables = tables.length;
-
-    tables.forEach((tbl, tIdx) => {
-      const headInfo = detectSignTableHeader(tbl);
-      let bodyRows = tbl.tBodies?.length
-        ? Array.from(tbl.tBodies).flatMap((tb) => Array.from(tb.rows))
-        : Array.from(tbl.rows || []);
-      if (headInfo.headerRow) bodyRows = bodyRows.filter((r) => r !== headInfo.headerRow);
-      if (!bodyRows.length) return;
-
-      const groupTitle = findSignTableGroupTitle(headInfo.anchorTable || tbl);
-      const groupNorm = normViText(groupTitle);
-      const isExcludedGroup = excludeList.some((ex) => matchesSignKeyword(groupNorm, ex));
-      const isIncludedGroup = includeList.length > 0 && includeList.some((inc) => matchesSignKeyword(groupNorm, inc));
-
-      const eligibleRows = [];
-      bodyRows.forEach((tr) => {
-        if (!isVisible(tr)) return;
-        if (tr.querySelector('th') && !tr.querySelector('td')) return;
-        const cb = tr.querySelector('input[type="checkbox"]');
-        if (!cb) return;
-
-        const info = extractSignRowInfo(tr, headInfo);
-        if (!info) return;
-        const rowObj = evalRow(
-          cb,
-          tr,
-          info.docName,
-          info.creator,
-          info.statusNorm,
-          groupTitle,
-          groupNorm,
-          isExcludedGroup,
-          isIncludedGroup
-        );
-        if (rowObj) eligibleRows.push(rowObj);
-      });
-
-      if (eligibleRows.length > 0) {
-        groups.push({
-          groupKey: `${groupNorm}#${tIdx}`,
-          groupTitle,
-          table: tbl,
-          eligibleRows
-        });
-      }
-    });
-
-    // 2. Dự phòng: trường hợp modal dựng danh sách bằng <div> thay vì <table>
-    if (stats.checkboxes === 0) {
-      const allCbs = Array.from(modal.querySelectorAll('input[type="checkbox"]')).filter((cb) => !cb.disabled);
-      const byContainer = new Map();
-      allCbs.forEach((cb) => {
-        const rowEl = cb.closest('tr, [role="row"], li, .row, .list-group-item') || cb.parentElement?.parentElement;
-        if (!rowEl || !isVisible(rowEl)) return;
-        const rowTxt = cleanLabel(rowEl.textContent || '');
-        const rowNorm = normViText(rowTxt);
-        if (!SIGN_STATUS_RE.test(rowNorm)) return;
-
-        const box = rowEl.parentElement || modal;
-        if (!byContainer.has(box)) byContainer.set(box, []);
-        byContainer.get(box).push({ cb, rowEl, rowTxt, rowNorm });
-      });
-
-      let gIdx = 0;
-      byContainer.forEach((items, box) => {
-        const groupTitle = findSignTableGroupTitle(box);
-        const groupNorm = normViText(groupTitle);
-        const isExcludedGroup = excludeList.some((ex) => matchesSignKeyword(groupNorm, ex));
-        const isIncludedGroup = includeList.length > 0 && includeList.some((inc) => matchesSignKeyword(groupNorm, inc));
-        const eligibleRows = [];
-
-        items.forEach(({ cb, rowEl, rowTxt, rowNorm }) => {
-          const rowObj = evalRow(
-            cb,
-            rowEl,
-            rowTxt,
-            '',
-            rowNorm,
-            groupTitle,
-            groupNorm,
-            isExcludedGroup,
-            isIncludedGroup
-          );
-          if (rowObj) eligibleRows.push(rowObj);
-        });
-
-        if (eligibleRows.length > 0) {
-          groups.push({
-            groupKey: `${groupNorm}#div${gIdx++}`,
-            groupTitle,
-            table: box,
-            eligibleRows
-          });
-        }
-      });
-    }
-
-    return groups;
-  }
-
-  function setCheckboxCheckedNative(cb, targetChecked) {
-    if (!cb || cb.disabled) return;
-    if (cb.checked === targetChecked) return;
-    const clickTarget = isVisible(cb)
-      ? cb
-      : cb.closest('label, .icheckbox, .custom-checkbox, .checkbox') || cb;
-    clickTarget.click();
-    if (cb.checked !== targetChecked) {
-      cb.checked = targetChecked;
-      cb.dispatchEvent(new Event('input', { bubbles: true }));
-      cb.dispatchEvent(new Event('change', { bubbles: true }));
-    }
-  }
-
-  function uncheckAllSignBoxes(modal) {
-    if (!modal) return;
-    Array.from(modal.querySelectorAll('table input[type="checkbox"]')).forEach((cb) => {
-      if (cb.checked && !cb.disabled) setCheckboxCheckedNative(cb, false);
-    });
-  }
-
-  function findQuickSignRoleItems(quickBtn) {
-    const candidates = new Set();
-    const containers = [
-      quickBtn.parentElement,
-      quickBtn.closest('.btn-group, .dropdown, .dropup'),
-      quickBtn.nextElementSibling
-    ].filter(Boolean);
-
-    containers.forEach((box) => {
-      box.querySelectorAll('.dropdown-menu a, .dropdown-menu button, .dropdown-menu li, ul a, ul li').forEach((el) => {
-        if (el !== quickBtn && isVisible(el)) candidates.add(el);
-      });
-    });
-
-    if (candidates.size === 0) {
-      document
-        .querySelectorAll('.dropdown-menu.show a, .dropdown-menu.show button, .dropdown-menu.show li, .dropdown-menu[style*="block"] a, .dropdown-menu[style*="block"] li')
-        .forEach((el) => {
-          if (el !== quickBtn && isVisible(el)) candidates.add(el);
-        });
-    }
-
-    // Ưu tiên thẻ <a>/<button> bên trong <li> để tránh trùng lặp
-    const list = Array.from(candidates).filter((el) => {
-      if (el.tagName === 'LI' && el.querySelector('a, button')) return false;
-      const txt = cleanLabel(el.textContent || '');
-      return Boolean(txt && txt.length <= 60);
-    });
-    return list;
-  }
-
-  function isHisProcessingVisible() {
-    const blockers = document.querySelectorAll(
-      '.blockUI, .loading, .loader, .spinner-border, .k-loading-mask, [class*="loading"], [class*="spinner"]'
-    );
-    for (const el of blockers) {
-      if (!isVisible(el)) continue;
-      if (el.closest('#__his_autofill_float_host__')) continue;
-      const r = el.getBoundingClientRect();
-      if (r.width >= 30 && r.height >= 30) return true;
-    }
-    const bodyTxt = normViText(document.body?.innerText || '');
-    if (bodyTxt.includes('he thong dang xu ly')) {
-      const hit = Array.from(document.querySelectorAll('div, span, p, h1, h2, h3, h4')).find(
-        (n) => isVisible(n) && normViText(n.textContent) === 'he thong dang xu ly'
-      );
-      if (hit) return true;
-    }
-    return false;
-  }
-
-  function findSignResultDialog() {
-    // 1. SweetAlert2 / SweetAlert (khớp hộp "Thông báo / Cập nhật thành công / OK")
-    const swalPopups = Array.from(document.querySelectorAll('.swal2-popup, .sweet-alert, .sa-confirm-button-container')).filter(
-      (el) => isVisible(el)
-    );
-    for (const box of swalPopups) {
-      const popup = box.closest('.swal2-popup, .sweet-alert') || box;
-      const okBtn =
-        popup.querySelector('.swal2-confirm, button.confirm') ||
-        Array.from(popup.querySelectorAll('button')).find((b) => isVisible(b) && ['ok', 'dong y', 'dong'].includes(normViText(b.textContent)));
-      if (okBtn && isVisible(okBtn)) {
-        return { box: popup, okBtn, text: cleanLabel(popup.textContent || '') };
-      }
-    }
-
-    // 2. Modal thông báo Bootstrap / tùy chỉnh nổi phía trên modal ký số
-    const dialogs = Array.from(document.querySelectorAll('.modal.show, .modal.in, [role="alertdialog"], [role="dialog"]')).filter(
-      (el) => isVisible(el) && !normViText(el.textContent).includes('danh sach tai lieu ky so')
-    );
-    for (const dlg of dialogs) {
-      const okBtn = Array.from(dlg.querySelectorAll('button, input[type="button"]')).find((b) => {
-        if (!isVisible(b)) return false;
-        const t = normViText(b.textContent || b.value || '');
-        return ['ok', 'dong y', 'xac nhan'].includes(t);
-      });
-      if (okBtn) return { box: dlg, okBtn, text: cleanLabel(dlg.textContent || '') };
-    }
-
-    return null;
-  }
-
-  async function waitForSignCompletion(timeoutMs = 25000) {
-    const start = Date.now();
-    let sawProcessing = false;
-
-    while (Date.now() - start < timeoutMs) {
-      const dlg = findSignResultDialog();
-      if (dlg) return { dialog: dlg };
-
-      const busy = isHisProcessingVisible();
-      if (busy) sawProcessing = true;
-      else if (sawProcessing && Date.now() - start > 1800) {
-        // Phòng trường hợp HIS không hiện hộp OK mà tự cập nhật xong luôn
-        await sleep(300);
-        const lateDlg = findSignResultDialog();
-        return { dialog: lateDlg || null };
-      }
-      await sleep(160);
-    }
-    return { timeout: true };
-  }
-
-  async function openSignModalIfNeeded() {
-    if (findSignModal()) return true;
-
-    const trigger = Array.from(document.querySelectorAll('button, a, [role="button"]')).find((el) => {
-      if (!isVisible(el)) return false;
-      const meta = normViText(
-        `${el.getAttribute('title') || ''} ${el.getAttribute('data-original-title') || ''} ${el.getAttribute('aria-label') || ''} ${el.id || ''} ${el.getAttribute('onclick') || ''} ${el.textContent || ''}`
-      );
-      if (meta.includes('huy ky')) return false;
-      return (
-        meta.includes('ky so') ||
-        meta.includes('tai lieu ky') ||
-        meta.includes('chukyso') ||
-        meta.includes('signature')
-      );
-    });
-
-    if (!trigger) return false;
-    trigger.click();
-
-    const start = Date.now();
-    while (Date.now() - start < 5000) {
-      await sleep(200);
-      const found = findSignModal();
-      if (found && found.modal.querySelectorAll('input[type="checkbox"]').length > 0) {
-        await sleep(300);
-        return true;
-      }
-    }
-    return Boolean(findSignModal());
-  }
-
-  function updateInlineAutoSignButtonUI() {
-    const btn = document.querySelector('[data-his-af-inline="auto-sign"]');
-    if (!btn) return;
-    if (signRunning) {
-      btn.innerHTML = `<span style="display:inline-block;width:9px;height:9px;border-radius:2px;background:#fff;margin-right:5px;"></span><span>${escapeHtml(signProgressText || 'Dừng ký')}</span>`;
-      btn.style.background = '#dc2626';
-      btn.style.borderColor = '#dc2626';
-      btn.style.color = '#fff';
-      btn.title = 'Bấm để dừng quá trình tự động ký số';
-      return;
-    }
-
-    const found = findSignModal();
-    const filterOpts = parseSignFilterOpts(cachedSignConfig, cachedSignOwnName);
-    const groups = found ? collectSignGroups(found.modal, filterOpts) : [];
-    const totalPending = groups.reduce((s, g) => s + g.eligibleRows.length, 0);
-    btn.innerHTML =
-      `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:-1px;margin-right:4px;"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg><span>Ký tất cả${totalPending ? ` (${totalPending})` : ''}</span>`;
-    btn.style.background = '#059669';
-    btn.style.borderColor = '#059669';
-    btn.style.color = '#fff';
-    btn.title = 'Tự động ký lần lượt từng loại phiếu "Chưa ký" bằng 1 lần nhấn (Alt+K)';
-  }
-
-  function ensureSignModalButton() {
-    const existing = document.querySelector('[data-his-af-inline="auto-sign"]');
-    if (!orderBtnLoggedIn) {
-      existing?.remove();
-      return;
-    }
-
-    const found = findSignModal();
-    if (!found) {
-      existing?.remove();
-      return;
-    }
-
-    if (existing && existing.isConnected && found.modal.contains(existing)) {
-      updateInlineAutoSignButtonUI();
-      return;
-    }
-    existing?.remove();
-
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.dataset.hisAfInline = 'auto-sign';
-    Object.assign(btn.style, {
-      display: 'inline-flex',
-      alignItems: 'center',
-      justifyContent: 'center',
-      marginRight: '8px',
-      padding: '5px 12px',
-      borderRadius: '5px',
-      border: '1px solid #059669',
-      background: '#059669',
-      color: '#fff',
-      fontSize: '12.5px',
-      fontWeight: '600',
-      lineHeight: '1.4',
-      cursor: 'pointer',
-      verticalAlign: 'middle',
-      whiteSpace: 'nowrap'
-    });
-
-    btn.addEventListener('click', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      if (signRunning) {
-        stopAutoQuickSign();
-      } else {
-        runAutoQuickSign();
-      }
-    });
-
-    // Đặt gọn ngay bên trái nút "Hủy ký" (hoặc bên trái nhóm "Ký nhanh")
-    const cancelBtn = Array.from(found.modal.querySelectorAll('button, a.btn')).find(
-      (b) => isVisible(b) && normViText(b.textContent || '') === 'huy ky'
-    );
-    const anchor = cancelBtn || found.quickBtn.closest('.btn-group, .dropdown') || found.quickBtn;
-    anchor.insertAdjacentElement('beforebegin', btn);
-    updateInlineAutoSignButtonUI();
-  }
-
-  function stopAutoQuickSign() {
-    if (!signRunning) return { stopped: false };
-    signAborted = true;
-    signProgressText = 'Đang dừng...';
-    updateInlineAutoSignButtonUI();
-    showToast('Đang dừng ký số sau lượt hiện tại...', '#d97706');
-    return { stopped: true };
-  }
-
-  async function runAutoQuickSign() {
-    if (signRunning) return { ok: false, msg: 'Đang chạy tự động ký số.' };
-
-    const stored = await chrome.storage.local.get([STORAGE_KEYS.auth, STORAGE_KEYS.uiPrefs]);
-    const auth = stored[STORAGE_KEYS.auth];
-    if (!auth?.uid) {
-      showToast('Vui lòng đăng nhập HIS Auto-Fill để sử dụng.', '#d97706');
-      return { ok: false, msg: 'Chưa đăng nhập.' };
-    }
-
-    const opened = await openSignModalIfNeeded();
-    if (!opened) {
-      const msg = 'Hãy mở cửa sổ "Danh sách tài liệu ký số" trước khi bấm Ký tất cả.';
-      showToast(msg, '#d97706');
-      return { ok: false, msg };
-    }
-
-    cachedSignConfig = { ...DEFAULT_SIGN_CONFIG, ...(stored[STORAGE_KEYS.uiPrefs]?.signConfig || {}) };
-    cachedSignOwnName = auth.displayName || '';
-    const filterOpts = parseSignFilterOpts(cachedSignConfig, cachedSignOwnName);
-    const { preferredRoles } = filterOpts;
-
-    const initialFound = findSignModal();
-    if (!initialFound) return { ok: false, msg: 'Không tìm thấy cửa sổ ký số.' };
-
-    const initialAllGroups = collectSignGroups(initialFound.modal, filterOpts);
-    const initialGroups = initialAllGroups.filter((g) => g.eligibleRows.length > 0);
-    if (!initialGroups.length) {
-      const st = initialAllGroups._stats || {};
-      let msg = 'Không có phiếu "Chưa ký" nào phù hợp để ký.';
-      if (st.rawPending > 0) {
-        const reasons = [];
-        if (st.filteredByOwn > 0) reasons.push(`khác Người tạo (${st.filteredByOwn})`);
-        if (st.filteredByInclude > 0) reasons.push(`ngoài mục "Chỉ ký" (${st.filteredByInclude})`);
-        if (st.filteredByExclude > 0) reasons.push(`nằm trong mục "Bỏ qua" (${st.filteredByExclude})`);
-        msg = `Có ${st.rawPending} phiếu "Chưa ký" nhưng bị lọc: ${reasons.join(', ')}.`;
-      } else if (st.checkboxes === 0) {
-        msg = `Chưa đọc được ô tích chọn trong cửa sổ ký (${st.tables || 0} bảng).`;
-      }
-      showToast(msg, st.rawPending > 0 ? '#d97706' : '#059669');
-      return { ok: false, signedDocs: 0, msg };
-    }
-
-    signRunning = true;
-    signAborted = false;
-    const totalTargetGroups = initialGroups.length;
-    const attemptedGroupKeys = new Set();
-    let signedDocs = 0;
-    let signedGroups = 0;
-    const skippedGroups = [];
-    let stopError = '';
-
-    try {
-      for (let guard = 0; guard < 30; guard++) {
-        if (signAborted) break;
-
-        const current = findSignModal();
-        if (!current) break;
-
-        // Quét tươi lại DOM mỗi lượt để tránh stale element sau khi HIS cập nhật bảng
-        const freshGroups = collectSignGroups(current.modal, filterOpts).filter(
-          (g) => g.eligibleRows.length > 0 && !attemptedGroupKeys.has(g.groupKey)
-        );
-        if (!freshGroups.length) break;
-
-        const group = freshGroups[0];
-        attemptedGroupKeys.add(group.groupKey);
-
-        signProgressText = `Dừng (${attemptedGroupKeys.size}/${totalTargetGroups})`;
-        updateInlineAutoSignButtonUI();
-        showToast(`Đang ký (${attemptedGroupKeys.size}/${totalTargetGroups}): ${group.groupTitle}...`, '#2563eb');
-
-        // 1. Bỏ tích mọi bảng khác -> chỉ tích các dòng Chưa ký của đúng loại phiếu hiện tại
-        uncheckAllSignBoxes(current.modal);
-        await sleep(120);
-
-        group.table.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-        for (const r of group.eligibleRows) {
-          setCheckboxCheckedNative(r.cb, true);
-          await sleep(40);
-        }
-        await sleep(160);
-
-        if (signAborted) break;
-
-        // 2. Mở menu "Ký nhanh ▾" và tìm đúng vai trò ưu tiên
-        current.quickBtn.click();
-        let roleItems = [];
-        const ddStart = Date.now();
-        while (Date.now() - ddStart < 1800) {
-          roleItems = findQuickSignRoleItems(current.quickBtn);
-          if (roleItems.length > 0) break;
-          await sleep(100);
-        }
-
-        let chosenRoleEl = null;
-        if (roleItems.length > 0) {
-          for (const pref of preferredRoles) {
-            chosenRoleEl =
-              roleItems.find((el) => normViText(el.textContent) === pref) ||
-              roleItems.find((el) => normViText(el.textContent).includes(pref));
-            if (chosenRoleEl) break;
-          }
-        }
-
-        if (!chosenRoleEl) {
-          // Đóng menu Ký nhanh & bỏ qua nhóm không có vai trò phù hợp
-          document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', keyCode: 27, which: 27, bubbles: true }));
-          document.body.click();
-          await sleep(120);
-          uncheckAllSignBoxes(current.modal);
-          skippedGroups.push(group.groupTitle);
-          continue;
-        }
-
-        // 3. Bấm chọn vai trò & đợi xử lý xong
-        chosenRoleEl.click();
-        const result = await waitForSignCompletion(25000);
-
-        if (result.timeout) {
-          stopError = `Quá thời gian chờ ký nhóm "${group.groupTitle}".`;
-          break;
-        }
-
-        if (result.dialog) {
-          const dlgNorm = normViText(result.dialog.text);
-          const isErr = /(loi|that bai|khong thanh cong|khong the|het han|chua cam|token)/.test(dlgNorm);
-          const isOk = !isErr && /(cap nhat thanh cong|ky thanh cong|ky so thanh cong|thanh cong)/.test(dlgNorm);
-
-          if (!isOk) {
-            // Dừng ngay và giữ nguyên hộp cảnh báo lỗi để bác sĩ xem
-            stopError = `Dừng tại "${group.groupTitle}": ${result.dialog.text.slice(0, 90)}`;
-            break;
-          }
-
-          // Tự bấm OK đóng hộp "Cập nhật thành công"
-          result.dialog.okBtn.click();
-          const closeStart = Date.now();
-          while (Date.now() - closeStart < 4500) {
-            if (!findSignResultDialog() && !isHisProcessingVisible()) break;
-            await sleep(120);
-          }
-          await sleep(450);
-        }
-
-        signedDocs += group.eligibleRows.length;
-        signedGroups++;
-      }
-    } finally {
-      const endModal = findSignModal();
-      if (endModal && !stopError) uncheckAllSignBoxes(endModal.modal);
-      signRunning = false;
-      signProgressText = '';
-      updateInlineAutoSignButtonUI();
-    }
-
-    if (stopError) {
-      showToast(stopError, '#dc2626');
-      return { ok: false, signedDocs, signedGroups, msg: stopError };
-    }
-
-    const skipTxt = skippedGroups.length ? ` · Bỏ qua ${skippedGroups.length} nhóm khác vai trò` : '';
-    const finalMsg = signAborted
-      ? `Đã dừng ký (xong ${signedDocs} phiếu / ${signedGroups} nhóm).`
-      : signedDocs > 0
-      ? `Đã gửi ký ${signedDocs} phiếu (${signedGroups} loại phiếu)${skipTxt}.`
-      : `Không có nhóm phiếu nào khớp vai trò ký${skipTxt}.`;
-
-    showToast(finalMsg, signedDocs > 0 && !signAborted ? '#059669' : '#d97706');
-    return { ok: signedDocs > 0, signedDocs, signedGroups, skippedGroups, msg: finalMsg };
-  }
+  
   function scanOrderAutomation() {
     ensureInlineOrderPullButton();
     ensureCopyOldRxButtons();
     refreshInlineRepeatRxButton(false);
-    ensureSignModalButton();
     scheduleOrderCache();
   }
 
   chrome.storage.local
-    .get([STORAGE_KEYS.auth, STORAGE_KEYS.uiPrefs])
+    .get(STORAGE_KEYS.auth)
     .then((d) => {
       orderBtnLoggedIn = Boolean(d[STORAGE_KEYS.auth]?.uid);
-      cachedSignOwnName = d[STORAGE_KEYS.auth]?.displayName || '';
-      cachedSignConfig = { ...DEFAULT_SIGN_CONFIG, ...(d[STORAGE_KEYS.uiPrefs]?.signConfig || {}) };
       scanOrderAutomation();
     })
     .catch(() => {});
 
   const onOrderAuthChange = (changes, area) => {
-    if (area !== 'local') return;
-    if (changes[STORAGE_KEYS.auth]) {
+    if (area === 'local' && changes[STORAGE_KEYS.auth]) {
       orderBtnLoggedIn = Boolean(changes[STORAGE_KEYS.auth].newValue?.uid);
-      cachedSignOwnName = changes[STORAGE_KEYS.auth].newValue?.displayName || '';
       scanOrderAutomation();
-    }
-    if (changes[STORAGE_KEYS.uiPrefs]) {
-      cachedSignConfig = { ...DEFAULT_SIGN_CONFIG, ...(changes[STORAGE_KEYS.uiPrefs].newValue?.signConfig || {}) };
-      updateInlineAutoSignButtonUI();
     }
   };
   const onOrderTextareaInput = (e) => {
@@ -5572,7 +4761,6 @@
     if (orderCacheTimer) clearTimeout(orderCacheTimer);
     if (orderDomTimer) clearTimeout(orderDomTimer);
     stopPicker();
-	stopAutoQuickSign();
     applyRecorderState(false);
     cleanupTasks.forEach((fn) => {
       try { fn(); } catch {}
@@ -5583,15 +4771,13 @@
     floatShadow = null;
 	document
       .querySelectorAll(
-        '[data-his-af-inline="rx-action-bar"], [data-his-af-inline="rx-action-bar-standalone"], [data-his-af-inline="copy-prev-rx"], [data-his-af-inline="repeat-prev-rx"], [data-his-af-inline="auto-sign"]'
+        '[data-his-af-inline="rx-action-bar"], [data-his-af-inline="rx-action-bar-standalone"], [data-his-af-inline="copy-prev-rx"], [data-his-af-inline="repeat-prev-rx"]'
       )
       .forEach((n) => n.remove());
   }
 
   window.__HIS_AUTOFILL__ = {
-    version: 31,
-	runAutoQuickSign,
-    stopAutoQuickSign,
+    version: 32,
     destroy,
     autoDetectHisFields,
     showToast,

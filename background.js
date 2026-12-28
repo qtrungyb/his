@@ -120,13 +120,13 @@ async function ensureContentScript(tabId) {
   try {
     checkRes = await chrome.scripting.executeScript({
       target,
-      func: () => window.__HIS_AUTOFILL__?.version === 31
+      func: () => window.__HIS_AUTOFILL__?.version === 32
     });
   } catch {
     target = { tabId, allFrames: false };
     checkRes = await chrome.scripting.executeScript({
       target,
-      func: () => window.__HIS_AUTOFILL__?.version === 31
+      func: () => window.__HIS_AUTOFILL__?.version === 32
     });
   }
 
@@ -1013,24 +1013,7 @@ if (msg?.type === 'HIS_CACHE_ORDER_PROGRESS') {
     })();
     return true;
   }
-  if (msg?.type === 'HIS_AUTO_SIGN') {
-    (async () => {
-      let tabId = msg.tabId || sender.tab?.id;
-      if (!tabId) {
-        const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-        tabId = tab?.id;
-      }
-      if (!tabId) return sendResponse({ ok: false, msg: 'Không xác định được tab HIS.' });
-      try {
-        const results = await execAllFrames(tabId, 'runAutoQuickSign');
-        const hit = results.find((r) => r && (r.ok || r.msg)) || { ok: false, msg: 'Không thấy màn hình ký số.' };
-        sendResponse(hit);
-      } catch (err) {
-        sendResponse({ ok: false, msg: err?.message || 'Lỗi khi chạy ký số tự động.' });
-      }
-    })();
-    return true;
-  }
+ 
   if (msg?.type === 'HIS_CACHE_PREV_RX') {
     (async () => {
       if (sender.tab?.url) rememberHisOrigin(sender.tab.url);
