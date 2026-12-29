@@ -104,6 +104,7 @@ const ICONS = {
   shield: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/></svg>',
   user: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>',
   folder: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>',
+  book: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>',
   drag: '<span class="drag-handle" title="Kéo thả để đổi thứ tự"><svg width="11" height="14" viewBox="0 0 12 16" fill="currentColor"><circle cx="3.5" cy="3.5" r="1.2"/><circle cx="8.5" cy="3.5" r="1.2"/><circle cx="3.5" cy="8" r="1.2"/><circle cx="8.5" cy="8" r="1.2"/><circle cx="3.5" cy="12.5" r="1.2"/><circle cx="8.5" cy="12.5" r="1.2"/></svg></span>'
 };
 
@@ -224,7 +225,8 @@ let uiPrefs = {
   comboView: 'list',
   floatingBar: false,
   fillMode: 'skip',
-  overwriteIcdPhu: false
+  overwriteIcdPhu: false,
+  speedMode: 'normal'
 };
 let catalog = { drugs: [], icds: [], services: [] }; // + Dịch vụ
 let syncCfg = {
@@ -1351,6 +1353,10 @@ function applyUiPrefs() {
     b.classList.toggle('active', b.dataset.mode === uiPrefs.fillMode);
   });
   $('chkOverwriteIcdPhu').checked = Boolean(uiPrefs.overwriteIcdPhu);
+  const sp = uiPrefs.speedMode || 'normal';
+  $('speedSwitch')?.querySelectorAll('button').forEach((b) => {
+    b.classList.toggle('active', b.dataset.speed === sp);
+  });
   applyLockMode();
 }
 
@@ -1489,13 +1495,13 @@ async function executeInAllFrames(action, payload = {}) {
   try {
     checkRes = await chrome.scripting.executeScript({
       target,
-      func: () => window.__HIS_AUTOFILL__?.version === 32
+      func: () => window.__HIS_AUTOFILL__?.version === 33
     });
   } catch {
     target = { tabId: tab.id, allFrames: false };
     checkRes = await chrome.scripting.executeScript({
       target,
-      func: () => window.__HIS_AUTOFILL__?.version === 32
+      func: () => window.__HIS_AUTOFILL__?.version === 33
     });
   }
 
@@ -1650,6 +1656,18 @@ document.addEventListener('keydown', (e) => {
   }
   if (!$('comboPreviewModal').classList.contains('hidden')) {
     if (e.key === 'Escape') $('comboPreviewModal').classList.add('hidden');
+    return;
+  }
+  if (!$('publishLibModal').classList.contains('hidden')) {
+    if (e.key === 'Escape') $('publishLibModal').classList.add('hidden');
+    return;
+  }
+  if (!$('libraryModal').classList.contains('hidden')) {
+    if (e.key === 'Escape') $('libraryModal').classList.add('hidden');
+    return;
+  }
+  if (!$('findReplaceModal').classList.contains('hidden')) {
+    if (e.key === 'Escape') $('findReplaceModal').classList.add('hidden');
     return;
   }
   if (e.key === 'Escape' && !$('accountPopover')?.classList.contains('hidden')) {
@@ -3179,6 +3197,11 @@ function renderComboList() {
               label: assignedCount ? `Quản lý cấp mẫu (${assignedCount} người)` : 'Phân chia cho người dùng',
               icon: ICONS.share,
               onClick: () => openAssignForCombo(combo)
+            },
+            {
+              label: 'Đẩy lên Thư viện khoa',
+              icon: ICONS.book,
+              onClick: () => openPublishLibModal(combo)
             }
           ]
         : []),
@@ -4572,7 +4595,8 @@ async function runDiagnosisFill(benhChinh, benhPhu, title = '') {
       map: icdMap,
       benhChinh,
       benhPhu,
-      overwriteSecondary: Boolean(uiPrefs.overwriteIcdPhu)
+      overwriteSecondary: Boolean(uiPrefs.overwriteIcdPhu),
+      speed: uiPrefs.speedMode || 'normal'
     });
 
     const hit = results.find((r) => r.matchedFrame);
@@ -4946,7 +4970,8 @@ async function runServices(svc) {
   try {
     const results = await executeInAllFrames('fillServices', {
       map: svcMap,
-      services: svc.services
+      services: svc.services,
+      speed: uiPrefs.speedMode || 'normal'
     });
 
     const activeFrame = results.find((r) => r.matchedFrame);
@@ -5355,7 +5380,8 @@ async function runPrescription(rx) {
         map: icdMap,
         benhChinh: rx.benhChinh || '',
         benhPhu: rx.benhPhu || '',
-        overwriteSecondary: Boolean(uiPrefs.overwriteIcdPhu)
+        overwriteSecondary: Boolean(uiPrefs.overwriteIcdPhu),
+        speed: uiPrefs.speedMode || 'normal'
       });
       const icdHit = icdRes.find((r) => r.matchedFrame);
       if (icdHit?.healedIcdMap) {
@@ -5367,7 +5393,8 @@ async function runPrescription(rx) {
     const results = await executeInAllFrames('fillPrescription', {
       map: rxMap,
       drugs: rx.drugs,
-      loiDan: rx.loiDan || ''
+      loiDan: rx.loiDan || '',
+      speed: uiPrefs.speedMode || 'normal'
     });
 
     const activeFrame = results.find((r) => r.matchedFrame);
@@ -7325,6 +7352,502 @@ $('btnStatusUndo')?.addEventListener('click', () => {
   runUndo();
 });
 $('btnStatusClose')?.addEventListener('click', hideStatusBar);
+// =========================================================================
+// TỐC ĐỘ THÍCH ỨNG, THƯ VIỆN MẪU CHUNG & TÌM/THAY THẾ HÀNG LOẠT
+// =========================================================================
+
+$('speedSwitch')?.addEventListener('click', async (e) => {
+  const btn = e.target.closest('button[data-speed]');
+  if (!btn) return;
+  uiPrefs.speedMode = btn.dataset.speed;
+  await saveUiPrefs();
+  const labels = { fast: 'Nhanh', normal: 'Chuẩn', slow: 'Chậm (mạng lag)' };
+  setStatus(`Đã đổi tốc độ điền HIS sang: ${labels[uiPrefs.speedMode] || 'Chuẩn'}.`, 'ok');
+});
+
+// --- 1. THƯ VIỆN MẪU CHUNG THEO CHUYÊN KHOA ---
+let cachedLibrary = [];
+let activeLibSpecialty = 'all';
+
+function renderLibSpecialtyChips() {
+  const bar = $('libSpecialtyChips');
+  if (!bar) return;
+  const counts = new Map();
+  cachedLibrary.forEach((it) => {
+    const sp = String(it.specialty || 'Chung').trim() || 'Chung';
+    counts.set(sp, (counts.get(sp) || 0) + 1);
+  });
+
+  if (counts.size <= 1) {
+    activeLibSpecialty = 'all';
+    bar.classList.add('hidden');
+    bar.innerHTML = '';
+    return;
+  }
+
+  const chips = [{ id: 'all', label: 'Tất cả', count: cachedLibrary.length }];
+  Array.from(counts.entries())
+    .sort((a, b) => compareViName(a[0], b[0]))
+    .forEach(([sp, cnt]) => chips.push({ id: sp, label: sp, count: cnt }));
+
+  if (!chips.some((c) => c.id === activeLibSpecialty)) activeLibSpecialty = 'all';
+  bar.classList.remove('hidden');
+  bar.innerHTML = '';
+  chips.forEach((ch) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `icd-chip${activeLibSpecialty === ch.id ? ' active' : ''}`;
+    btn.innerHTML = `${escapeHtml(ch.label)}<span class="c-num">${ch.count}</span>`;
+    btn.addEventListener('click', () => {
+      activeLibSpecialty = ch.id;
+      renderLibraryList();
+    });
+    bar.appendChild(btn);
+  });
+}
+
+function renderLibraryList() {
+  const box = $('libList');
+  if (!box) return;
+  renderLibSpecialtyChips();
+
+  const q = $('libSearchInput')?.value.trim() || '';
+  const isAdmin = currentUser?.role === 'admin';
+  const canInstall = isAdmin || Boolean(currentUser?.canEdit);
+  const existingMap = new Map(combos.map((c) => [c.id, c]));
+
+  const filtered = cachedLibrary.filter((it) => {
+    const sp = String(it.specialty || 'Chung').trim() || 'Chung';
+    if (activeLibSpecialty !== 'all' && sp !== activeLibSpecialty) return false;
+    if (!q) return true;
+    const icdCode = it.icdObj?.benhChinh || '';
+    return matchesViQuery(`${it.name} ${sp} ${it.note || ''} ${icdCode} ${it.publishedBy || ''}`, q);
+  });
+
+  box.innerHTML = '';
+  if (!filtered.length) {
+    box.innerHTML = `<div class="empty-state" style="padding:18px;">${
+      cachedLibrary.length ? 'Không tìm thấy mẫu phù hợp.' : 'Thư viện đang trống.'
+    }</div>`;
+    return;
+  }
+
+  filtered.forEach((item) => {
+    const installed = existingMap.get(item.id);
+    const hasUpdate = Boolean(installed && Number(item.publishedAt || 0) > Number(installed.sharedAt || 0));
+    const pills = [];
+    if (item.formObj?.fields?.length) pills.push(`<span class="m-pill m-form">${ICONS.typeForm}<span>${item.formObj.fields.length}</span></span>`);
+    if (item.icdObj?.benhChinh) pills.push(`<span class="icd-code">${escapeHtml(item.icdObj.benhChinh)}</span>`);
+    if (item.svcObj?.services?.length) pills.push(`<span class="m-pill m-svc">${ICONS.typeSvc}<span>${item.svcObj.services.length}</span></span>`);
+    if (item.rxObj?.drugs?.length) pills.push(`<span class="m-pill m-rx">${ICONS.typeRx}<span>${item.rxObj.drugs.length}</span></span>`);
+
+    const card = document.createElement('div');
+    card.className = 'lib-card';
+    card.innerHTML = `
+      <div class="lib-card-main">
+        <div class="lib-card-title">
+          <span title="${escapeAttr(item.name)}">${escapeHtml(item.name)}</span>
+          <span class="role-badge group">${escapeHtml(item.specialty || 'Chung')}</span>
+        </div>
+        <div class="lib-card-meta">${pills.join('')}${item.note ? `<span>· ${escapeHtml(item.note)}</span>` : ''}</div>
+      </div>
+      <div class="row-gap" style="gap:3px; flex-shrink:0;">
+        <button type="button" class="${installed && !hasUpdate ? 'btn-ghost' : 'btn-soft'} btn-sm l-pull" style="padding:4px 8px; font-size:11px;" ${
+          canInstall ? '' : 'disabled title="Tài khoản ở chế độ Chỉ bấm chạy"'
+        }>${installed ? (hasUpdate ? 'Cập nhật' : 'Đã lấy') : 'Lấy về'}</button>
+        ${isAdmin ? `<button type="button" class="icon-btn sm danger l-del" title="Xóa khỏi thư viện">${ICONS.trash}</button>` : ''}
+      </div>
+    `;
+
+    card.querySelector('.l-pull').addEventListener('click', () => installLibraryItem(item));
+    card.querySelector('.l-del')?.addEventListener('click', async () => {
+      if (!(await askConfirm('Xóa mẫu Thư viện', `Gỡ "${item.name}" khỏi Thư viện chung? (Không ảnh hưởng các bác sĩ đã lấy về).`))) return;
+      try {
+        await window.HisFirebaseSync.deleteLibraryItem(item.id, syncCfg);
+        setStatus(`Đã gỡ "${item.name}" khỏi Thư viện.`, 'idle');
+        await refreshLibraryList();
+      } catch (err) {
+        setStatus(err.message || 'Lỗi khi xóa mẫu Thư viện.', 'err');
+      }
+    });
+    box.appendChild(card);
+  });
+}
+
+async function refreshLibraryList() {
+  const box = $('libList');
+  if (box) box.innerHTML = '<div class="empty-state" style="padding:18px;">Đang tải Thư viện mẫu...</div>';
+  try {
+    cachedLibrary = await window.HisFirebaseSync.fetchLibrary(syncCfg);
+    renderLibraryList();
+  } catch (err) {
+    if (box) box.innerHTML = `<div class="empty-state" style="padding:18px;">${escapeHtml(err.message || 'Không tải được Thư viện.')}</div>`;
+  }
+}
+
+async function openLibraryModal() {
+  closeAllPopovers();
+  if ($('libSearchInput')) $('libSearchInput').value = '';
+  activeLibSpecialty = currentUser?.group?.trim() || 'all';
+  $('libraryModal').classList.remove('hidden');
+  await refreshLibraryList();
+}
+
+function upsertLocalById(arr, item) {
+  const idx = arr.findIndex((x) => x.id === item.id);
+  if (idx >= 0) arr[idx] = item;
+  else arr.unshift(item);
+}
+
+async function installLibraryItem(item) {
+  if (!item?.id) return;
+  if (currentUser && currentUser.role !== 'admin' && !currentUser.canEdit) {
+    return setStatus('Tài khoản của bạn chưa được cấp quyền tự thêm mẫu.', 'warn');
+  }
+  const libId = item.id;
+  let formId = '';
+  let icdId = '';
+  let svcId = '';
+  let rxId = '';
+
+  if (item.formObj) {
+    formId = `${libId}_form`;
+    upsertLocalById(templates, { ...JSON.parse(JSON.stringify(item.formObj)), id: formId });
+  }
+  if (item.icdObj) {
+    icdId = `${libId}_icd`;
+    upsertLocalById(icdTemplates, { ...JSON.parse(JSON.stringify(item.icdObj)), id: icdId });
+    learnIcds(item.icdObj.benhChinh, item.icdObj.benhPhu);
+  }
+  if (item.svcObj) {
+    svcId = `${libId}_svc`;
+    upsertLocalById(svcTemplates, { ...JSON.parse(JSON.stringify(item.svcObj)), id: svcId });
+    learnServices(item.svcObj.services || []);
+  }
+  if (item.rxObj) {
+    rxId = `${libId}_rx`;
+    upsertLocalById(rxTemplates, { ...JSON.parse(JSON.stringify(item.rxObj)), id: rxId });
+    learnDrugs(item.rxObj.drugs || []);
+  }
+
+  const prev = combos.find((c) => c.id === libId);
+  upsertLocalById(combos, {
+    id: libId,
+    name: item.name,
+    formId,
+    icdId,
+    svcId,
+    rxId,
+    pullOrderProgress: Boolean(item.combo?.pullOrderProgress),
+    pinned: prev ? Boolean(prev.pinned) : false,
+    sharedBy: `Thư viện · ${item.specialty || 'Chung'}`,
+    sharedAt: Number(item.publishedAt || Date.now())
+  });
+
+  await saveLocalStorageSafe({
+    [STORAGE_KEYS.templates]: templates,
+    [STORAGE_KEYS.icdTemplates]: icdTemplates,
+    [STORAGE_KEYS.svcTemplates]: svcTemplates,
+    [STORAGE_KEYS.rxTemplates]: rxTemplates,
+    [STORAGE_KEYS.combos]: combos
+  });
+  renderAllViews();
+  renderLibraryList();
+  scheduleCloudPush();
+  setStatus(`Đã lấy "${item.name}" từ Thư viện về kho của bạn.`, 'ok');
+}
+
+function openPublishLibModal(preselectedCombo = null) {
+  if (currentUser?.role !== 'admin') return;
+  if (inspectingUser) return setStatus('Hãy bấm "Về Admin" trước khi đăng mẫu lên Thư viện.', 'warn');
+  if (!combos.length) return setStatus('Kho Admin chưa có kịch bản nào để đăng.', 'warn');
+  renderUserGroupDatalist();
+
+  const sel = $('pubLibComboSelect');
+  sel.innerHTML = combos
+    .map((c) => `<option value="${escapeAttr(c.id)}" ${preselectedCombo?.id === c.id ? 'selected' : ''}>${escapeHtml(c.name)}</option>`)
+    .join('');
+
+  $('pubLibSpecialty').value = currentUser?.group || '';
+  $('pubLibNote').value = '';
+  $('publishLibModal').classList.remove('hidden');
+  $('pubLibSpecialty').focus();
+}
+
+async function handlePublishLibSubmit() {
+  const comboId = $('pubLibComboSelect').value;
+  const combo = combos.find((c) => c.id === comboId);
+  const specialty = $('pubLibSpecialty').value.trim() || 'Chung';
+  const note = $('pubLibNote').value.trim();
+  if (!combo) return setStatus('Hãy chọn 1 kịch bản.', 'warn');
+
+  const btn = $('btnPubLibSave');
+  btn.disabled = true;
+  try {
+    await window.HisFirebaseSync.publishToLibrary(
+      combo,
+      { templates, icdTemplates, svcTemplates, rxTemplates },
+      specialty,
+      currentUser,
+      syncCfg,
+      note
+    );
+    $('publishLibModal').classList.add('hidden');
+    setStatus(`Đã đăng "${combo.name}" vào Thư viện nhóm "${specialty}".`, 'ok');
+    if (!$('libraryModal').classList.contains('hidden')) await refreshLibraryList();
+  } catch (err) {
+    setStatus(err.message || 'Lỗi khi đăng lên Thư viện.', 'err');
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+$('btnOpenLibrary')?.addEventListener('click', openLibraryModal);
+$('btnLibClose')?.addEventListener('click', () => $('libraryModal').classList.add('hidden'));
+$('btnLibRefresh')?.addEventListener('click', refreshLibraryList);
+$('libSearchInput')?.addEventListener('input', renderLibraryList);
+$('libraryModal')?.addEventListener('click', (e) => {
+  if (e.target === $('libraryModal')) $('libraryModal').classList.add('hidden');
+});
+$('btnLibPublishOpen')?.addEventListener('click', () => openPublishLibModal(null));
+$('btnPubLibCancel')?.addEventListener('click', () => $('publishLibModal').classList.add('hidden'));
+$('btnPubLibSave')?.addEventListener('click', handlePublishLibSubmit);
+$('publishLibModal')?.addEventListener('click', (e) => {
+  if (e.target === $('publishLibModal')) $('publishLibModal').classList.add('hidden');
+});
+
+// --- 2. TÌM & THAY THẾ HÀNG LOẠT THUỐC / KHO / DỊCH VỤ ---
+let frScope = 'drug';
+
+function syncFindReplaceScopeUI() {
+  $('frScopeSwitch')?.querySelectorAll('button').forEach((b) => {
+    b.classList.toggle('active', b.dataset.scope === frScope);
+  });
+  const findInp = $('frFind');
+  const repInp = $('frReplace');
+  const listId = frScope === 'svc' ? 'dlSvcCatalog' : frScope === 'drug' ? 'dlDrugCatalog' : '';
+  if (findInp) {
+    if (listId) findInp.setAttribute('list', listId);
+    else findInp.removeAttribute('list');
+    findInp.placeholder =
+      frScope === 'kho' ? 'VD: KBH' : frScope === 'svc' ? 'VD: 23.0028.1370' : 'VD: 2024.567.246 hoặc tên thuốc';
+  }
+  if (repInp) {
+    if (listId) repInp.setAttribute('list', listId);
+    else repInp.removeAttribute('list');
+    repInp.placeholder =
+      frScope === 'kho' ? 'VD: KBH2' : frScope === 'svc' ? 'Mã / tên dịch vụ mới' : 'Mã / tên thuốc mới';
+  }
+  $('frNewNameWrap')?.classList.toggle('hidden', frScope === 'kho');
+  renderFindReplacePreview();
+}
+
+function replaceTextToken(orig, findRaw, repRaw, exact) {
+  const s = String(orig || '');
+  const f = String(findRaw || '').trim();
+  if (!s.trim() || !f) return { matched: false, value: s };
+  if (exact) {
+    if (normViSearch(s) === normViSearch(f)) return { matched: true, value: repRaw };
+    return { matched: false, value: s };
+  }
+  const idx = s.toLowerCase().indexOf(f.toLowerCase());
+  if (idx < 0) return { matched: false, value: s };
+  const esc = f.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return { matched: true, value: s.replace(new RegExp(esc, 'gi'), repRaw) };
+}
+
+function scanFindReplaceMatches() {
+  const findVal = $('frFind')?.value.trim() || '';
+  const repVal = $('frReplace')?.value.trim() || '';
+  const newName = $('frNewName')?.value.trim() || '';
+  const exact = Boolean($('frExact')?.checked);
+  const hits = [];
+  if (!findVal) return hits;
+
+  if (frScope === 'drug') {
+    rxTemplates.forEach((rx) => {
+      const items = [];
+      (rx.drugs || []).forEach((d, idx) => {
+        const r = replaceTextToken(d.thuoc, findVal, repVal || '…', exact);
+        if (r.matched) items.push({ idx, from: d.thuoc, to: r.value, newName });
+      });
+      if (items.length) hits.push({ tplId: rx.id, tplName: rx.name, kind: 'rx', items });
+    });
+  } else if (frScope === 'kho') {
+    rxTemplates.forEach((rx) => {
+      const items = [];
+      const defHit = replaceTextToken(rx.defaultKho, findVal, repVal || '…', exact);
+      if (defHit.matched) items.push({ idx: -1, from: `Kho mặc định: ${rx.defaultKho}`, to: defHit.value });
+      (rx.drugs || []).forEach((d, idx) => {
+        const r = replaceTextToken(d.kho, findVal, repVal || '…', exact);
+        if (r.matched) items.push({ idx, from: `${d.thuoc} (${d.kho})`, to: r.value });
+      });
+      if (items.length) hits.push({ tplId: rx.id, tplName: rx.name, kind: 'rx', items });
+    });
+  } else if (frScope === 'svc') {
+    svcTemplates.forEach((svc) => {
+      const items = [];
+      (svc.services || []).forEach((s, idx) => {
+        const r = replaceTextToken(s.dichVu, findVal, repVal || '…', exact);
+        if (r.matched) items.push({ idx, from: s.dichVu, to: r.value, newName });
+      });
+      if (items.length) hits.push({ tplId: svc.id, tplName: svc.name, kind: 'svc', items });
+    });
+  }
+  return hits;
+}
+
+function renderFindReplacePreview() {
+  const box = $('frPreview');
+  const cntEl = $('frMatchCount');
+  const applyBtn = $('btnFrApply');
+  if (!box) return;
+
+  const findVal = $('frFind')?.value.trim() || '';
+  const repVal = $('frReplace')?.value.trim() || '';
+  const hits = scanFindReplaceMatches();
+  const totalItems = hits.reduce((s, h) => s + h.items.length, 0);
+
+  if (cntEl) cntEl.textContent = `${totalItems} mục / ${hits.length} mẫu`;
+  if (applyBtn) {
+    applyBtn.textContent = `Thay thế (${totalItems})`;
+    applyBtn.disabled = totalItems === 0 || !repVal;
+  }
+
+  if (!findVal) {
+    box.innerHTML = '<div class="set-row-desc" style="text-align:center; padding:8px;">Nhập mã cần tìm để xem các mẫu bị ảnh hưởng.</div>';
+    return;
+  }
+  if (!hits.length) {
+    box.innerHTML = '<div class="set-row-desc" style="text-align:center; padding:8px;">Không tìm thấy mẫu nào khớp.</div>';
+    return;
+  }
+
+  box.innerHTML = hits
+    .map(
+      (h) => `
+      <div class="fr-row">
+        <strong>${escapeHtml(h.tplName)} <span style="font-weight:400; color:var(--muted);">(${h.items.length})</span></strong>
+        ${h.items
+          .slice(0, 3)
+          .map(
+            (it) =>
+              `<div class="fr-diff"><span class="fr-old">${escapeHtml(it.from)}</span> → <span class="fr-new">${escapeHtml(it.to)}</span></div>`
+          )
+          .join('')}
+      </div>`
+    )
+    .join('');
+}
+
+function openFindReplaceModal(defaultScope = null) {
+  closeAllPopovers();
+  if (settingsOpen) toggleSettings(false);
+  frScope = defaultScope || (activeTab === 'manage' && activeSubTab === 'svc' ? 'svc' : 'drug');
+  $('frFind').value = '';
+  $('frReplace').value = '';
+  $('frNewName').value = '';
+  $('frExact').checked = true;
+  syncFindReplaceScopeUI();
+  $('findReplaceModal').classList.remove('hidden');
+  $('frFind').focus();
+}
+
+async function handleFindReplaceApply() {
+  const findVal = $('frFind').value.trim();
+  const repVal = $('frReplace').value.trim();
+  const newName = $('frNewName').value.trim();
+  const exact = $('frExact').checked;
+  const hits = scanFindReplaceMatches();
+  const totalItems = hits.reduce((s, h) => s + h.items.length, 0);
+  if (!findVal || !repVal || !totalItems) return;
+
+  const ok = await askConfirm(
+    'Xác nhận thay thế hàng loạt',
+    `Thay "${findVal}" thành "${repVal}" trên ${totalItems} mục thuộc ${hits.length} mẫu?`,
+    `Thay thế (${totalItems})`,
+    'btn-primary'
+  );
+  if (!ok) return;
+
+  const touchedTplIds = new Set(hits.map((h) => h.tplId));
+  let linkedCombos = [];
+
+  if (frScope === 'drug' || frScope === 'kho') {
+    rxTemplates = rxTemplates.map((rx) => {
+      if (!touchedTplIds.has(rx.id)) return rx;
+      const next = { ...rx };
+      if (frScope === 'kho') {
+        const defR = replaceTextToken(rx.defaultKho, findVal, repVal, exact);
+        if (defR.matched) next.defaultKho = defR.value;
+      }
+      next.drugs = (rx.drugs || []).map((d) => {
+        if (frScope === 'kho') {
+          const r = replaceTextToken(d.kho, findVal, repVal, exact);
+          return r.matched ? { ...d, kho: r.value } : d;
+        }
+        const r = replaceTextToken(d.thuoc, findVal, repVal, exact);
+        if (!r.matched) return d;
+        return { ...d, thuoc: r.value, ...(newName ? { tenThuoc: newName } : {}) };
+      });
+      return next;
+    });
+    catalog.drugs = (catalog.drugs || []).map((d) => {
+      if (frScope === 'kho') {
+        const r = replaceTextToken(d.kho, findVal, repVal, exact);
+        return r.matched ? { ...d, kho: r.value } : d;
+      }
+      const r = replaceTextToken(d.thuoc, findVal, repVal, exact);
+      return r.matched ? { ...d, thuoc: r.value, ...(newName ? { tenThuoc: newName } : {}) } : d;
+    });
+    await saveRxTemplates();
+    await saveCatalog();
+    linkedCombos = combos.filter((c) => touchedTplIds.has(c.rxId));
+  } else if (frScope === 'svc') {
+    svcTemplates = svcTemplates.map((svc) => {
+      if (!touchedTplIds.has(svc.id)) return svc;
+      return {
+        ...svc,
+        services: (svc.services || []).map((s) => {
+          const r = replaceTextToken(s.dichVu, findVal, repVal, exact);
+          if (!r.matched) return s;
+          return { ...s, dichVu: r.value, ...(newName ? { tenDichVu: newName } : {}) };
+        })
+      };
+    });
+    catalog.services = (catalog.services || []).map((s) => {
+      const r = replaceTextToken(s.dichVu, findVal, repVal, exact);
+      return r.matched ? { ...s, dichVu: r.value, ...(newName ? { tenDichVu: newName } : {}) } : s;
+    });
+    await saveSvcTemplates();
+    await saveCatalog();
+    linkedCombos = combos.filter((c) => touchedTplIds.has(c.svcId));
+  }
+
+  $('findReplaceModal').classList.add('hidden');
+  setStatus(`Đã thay thế xong ${totalItems} mục trên ${hits.length} mẫu.`, 'ok');
+
+  if (linkedCombos.length > 0) {
+    await promptSyncAssignedCombos(linkedCombos, `thay thế hàng loạt "${findVal}" → "${repVal}"`);
+  }
+}
+
+$('btnOpenFindReplace')?.addEventListener('click', () => openFindReplaceModal());
+$('btnDataOpenFR')?.addEventListener('click', () => openFindReplaceModal('drug'));
+$('btnFrClose')?.addEventListener('click', () => $('findReplaceModal').classList.add('hidden'));
+$('btnFrCancel')?.addEventListener('click', () => $('findReplaceModal').classList.add('hidden'));
+$('findReplaceModal')?.addEventListener('click', (e) => {
+  if (e.target === $('findReplaceModal')) $('findReplaceModal').classList.add('hidden');
+});
+$('frScopeSwitch')?.addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-scope]');
+  if (!btn) return;
+  frScope = btn.dataset.scope;
+  syncFindReplaceScopeUI();
+});
+['frFind', 'frReplace', 'frNewName'].forEach((id) => $(id)?.addEventListener('input', renderFindReplacePreview));
+$('frExact')?.addEventListener('change', renderFindReplacePreview);
+$('btnFrApply')?.addEventListener('click', handleFindReplaceApply);
 
 applyDisplayPrefs();
 initClearableSearchInputs();

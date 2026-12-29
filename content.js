@@ -1,5 +1,5 @@
 (() => {
-  if (window.__HIS_AUTOFILL__?.version === 32) return;
+  if (window.__HIS_AUTOFILL__?.version === 33) return;
   try { window.__HIS_AUTOFILL__?.destroy?.(); } catch {}
   try { window.__HIS_AUTOFILL__?.stopPicker?.(); } catch {}
   document.querySelectorAll('#__his_autofill_float_host__').forEach((n) => n.remove());
@@ -27,6 +27,67 @@
   };
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const SPEED_PROFILES = {
+    fast:   { scale: 0.65, settle: 45,  poll: 60,  openWait: 180, searchWait: 80,  ddTimeout: 3200, minEmpty: 220, clearTimeout: 2800 },
+    normal: { scale: 1.0,  settle: 90,  poll: 80,  openWait: 260, searchWait: 120, ddTimeout: 4200, minEmpty: 320, clearTimeout: 3500 },
+    slow:   { scale: 1.55, settle: 180, poll: 110, openWait: 420, searchWait: 200, ddTimeout: 6500, minEmpty: 500, clearTimeout: 5500 }
+  };
+  let activeSpeedMode = 'normal';
+
+  function setActiveSpeed(mode) {
+    activeSpeedMode = SPEED_PROFILES[mode] ? mode : 'normal';
+  }
+  function getSpeedCfg() {
+    return SPEED_PROFILES[activeSpeedMode] || SPEED_PROFILES.normal;
+  }
+
+  function isHisAjaxBusy() {
+    const nodes = document.querySelectorAll('.blockUI, .k-loading-mask, .loading-overlay, .spinner-border');
+    for (const el of nodes) {
+      if (!isVisible(el) || el.closest('#__his_autofill_float_host__')) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width >= 24 && r.height >= 24) return true;
+    }
+    return false;
+  }
+
+  async function waitUntil(checkFn, { timeoutMs = 1500, intervalMs = null, settleMs = 0, abortCheck = null } = {}) {
+    const cfg = getSpeedCfg();
+    const step = intervalMs || cfg.poll;
+    const start = Date.now();
+    while (Date.now() - start < timeoutMs) {
+      if (abortCheck && abortCheck()) return false;
+      try {
+        if (checkFn()) {
+          if (settleMs > 0) await sleep(settleMs);
+          return true;
+        }
+      } catch {}
+      await sleep(step);
+    }
+    return false;
+  }
+
+  async function waitForSelect2Settled(selectorOrEl, expectedKeyword = '', maxMs = 1200) {
+    const cfg = getSpeedCfg();
+    const el = typeof selectorOrEl === 'string' ? safeFindEl(selectorOrEl) : selectorOrEl;
+    if (!el) return false;
+    const container = getSelect2Container(el);
+    return waitUntil(
+      () => {
+        if (isHisAjaxBusy()) return false;
+        if (container && isSelect2Open(container)) return false;
+        if (!expectedKeyword) return true;
+        const txt = container
+          ? getSelect2Text(container)
+          : el.tagName === 'SELECT'
+          ? el.options?.[el.selectedIndex]?.text || ''
+          : el.value || '';
+        return Boolean(txt.trim()) && isDropdownTextMatched(txt, expectedKeyword);
+      },
+      { timeoutMs: Math.round(maxMs * cfg.scale), settleMs: cfg.settle, abortCheck: () => rxAborted }
+    );
+  }
   const normalize = (str) => String(str || '').replace(/\s+/g, ' ').trim().toLowerCase();
   const cleanLabel = (str) =>
     String(str || '')
@@ -702,20 +763,21 @@
   }
 
   async function selectOneSelect2Item(container, keyword, { isMultiple = false } = {}) {
+    const cfg = getSpeedCfg();
     const parsed = parseSelect2Keyword(keyword);
     const trigger =
       container.querySelector('.select2-selection') ||
       container.querySelector('.select2-choice') ||
       container;
 
-    // 1. Mở dropdown (tự động xử lý cả loại mở bằng mousedown lẫn loại mở bằng click)
+    // 1. Mở dropdown & chờ đúng lúc mở xong (không ngủ thừa)
     if (!isSelect2Open(container)) {
       trigger.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
-      await sleep(90);
+      await waitUntil(() => isSelect2Open(container), { timeoutMs: cfg.openWait, intervalMs: 40 });
       if (!isSelect2Open(container)) {
         trigger.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true }));
         trigger.click();
-        await sleep(110);
+        await waitUntil(() => isSelect2Open(container), { timeoutMs: cfg.openWait, intervalMs: 40 });
       }
       if (!isSelect2Open(container)) {
         const arrow = container.querySelector('.select2-selection__arrow, .select2-arrow');
@@ -723,7 +785,7 @@
           arrow.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
           arrow.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true }));
           arrow.click();
-          await sleep(110);
+          await waitUntil(() => isSelect2Open(container), { timeoutMs: cfg.openWait, intervalMs: 40 });
         }
       }
     }
@@ -736,11 +798,11 @@
         document.querySelector('#select2-drop .select2-input');
     const searchInput = rawSearchInput && isVisible(rawSearchInput) ? rawSearchInput : null;
 
-    // 2. Ưu tiên tìm và bấm chọn trực tiếp từ danh sách vừa xổ ra (không cần gõ tìm kiếm)
+    // 2. Ưu tiên chọn trực tiếp nếu danh sách vừa xổ ra đã có sẵn kết quả
     const initialMatch = isMultiple && searchInput
       ? scanSelect2Dropdown(parsed).match
       : await waitForTableDropdownOption(parsed, {
-          timeoutMs: searchInput ? 850 : 3500,
+          timeoutMs: searchInput ? Math.round(750 * cfg.scale) : cfg.ddTimeout,
           stopOnLoadedNoMatch: Boolean(searchInput)
         });
 
@@ -748,23 +810,23 @@
       return pickMatchedDropdownNode(initialMatch, { isMultiple, container, searchInput });
     }
 
-    // 3. Nếu danh sách dài cần lọc AJAX -> gõ lần lượt từng từ khóa đã tách sạch ngoặc "(Mã)"
+    // 3. Nếu danh sách dài cần lọc AJAX -> gõ từng từ khóa & chờ phản hồi thực
     if (searchInput) {
       for (const query of parsed.searchQueries) {
         if (!isSelect2Open(container)) {
           trigger.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
-          await sleep(90);
+          await waitUntil(() => isSelect2Open(container), { timeoutMs: cfg.openWait, intervalMs: 40 });
         }
         searchInput.focus();
         setNativeValue(searchInput, '', { blur: false });
         setNativeValue(searchInput, query, { blur: false });
         searchInput.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: 'a' }));
-        await sleep(160);
+        await sleep(cfg.searchWait);
 
         const matched = await waitForTableDropdownOption(parsed, {
-          timeoutMs: 3800,
+          timeoutMs: cfg.ddTimeout,
           stopOnEmptyResult: true,
-          minEmptyWaitMs: 350
+          minEmptyWaitMs: cfg.minEmpty
         });
         if (matched) {
           return pickMatchedDropdownNode(matched, { isMultiple, container, searchInput });
@@ -942,7 +1004,8 @@
     };
   }
 
-  async function fillDiagnosis({ map = {}, benhChinh = '', benhPhu = '', overwriteSecondary = false }) {
+  async function fillDiagnosis({ map = {}, benhChinh = '', benhPhu = '', overwriteSecondary = false, speed = 'normal' }) {
+    setActiveSpeed(speed);
     const elChinh = map.benhChinh ? document.querySelector(map.benhChinh) : null;
     const elPhu = map.benhPhu ? document.querySelector(map.benhPhu) : null;
     if (!elChinh && !elPhu) return { matchedFrame: false };
@@ -970,7 +1033,7 @@
         chinhOk = true;
       }
       if (!chinhOk) failed.push(`Bệnh chính "${chinhCode}"`);
-      await sleep(250);
+      await waitForSelect2Settled(elChinh, chinhCode, 800);
     }
 
     if (elPhu && (secondaryList.length > 0 || overwriteSecondary)) {
@@ -982,7 +1045,7 @@
           const ok = await selectOneSelect2Item(container, code, { isMultiple: isMulti });
           if (ok) phuOk++;
           else failed.push(`Bệnh phụ "${code}"`);
-          await sleep(180);
+          await sleep(getSpeedCfg().settle);
         }
         document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
         if (phuOk > 0 || overwriteSecondary) highlight(container);
@@ -1303,21 +1366,24 @@
     return true;
   }
 
-  async function waitForDrugCleared(thuocSelector, timeoutMs = 3500) {
+  async function waitForDrugCleared(thuocSelector, timeoutMs = null, map = null, prevCount = -1) {
+    const cfg = getSpeedCfg();
     const el = document.querySelector(thuocSelector);
-    if (!el) return;
+    if (!el) return false;
     const container = getSelect2Container(el);
-    const start = Date.now();
-
-    while (Date.now() - start < timeoutMs) {
-      if (rxAborted) return;
-      const txt = container ? normalize(getSelect2Text(container)) : normalize(el.value);
-      if (!txt || txt === 'thuốc' || txt === 'chọn thuốc') {
-        await sleep(220);
-        return;
-      }
-      await sleep(150);
-    }
+    return waitUntil(
+      () => {
+        if (isHisAjaxBusy()) return false;
+        const txt = container ? normalize(getSelect2Text(container)) : normalize(el.value);
+        if (!txt || txt === 'thuốc' || txt === 'chọn thuốc') return true;
+        if (map && prevCount >= 0) {
+          const curCount = capturePrescription({ map, silent: true })?.drugs?.length || 0;
+          if (curCount > prevCount) return true;
+        }
+        return false;
+      },
+      { timeoutMs: timeoutMs || cfg.clearTimeout, settleMs: cfg.settle, abortCheck: () => rxAborted }
+    );
   }
 
   async function fillQuickInput(selector, value) {
@@ -1370,7 +1436,9 @@
     }
     return cands[0];
   }
-  async function fillPrescription({ map = {}, drugs = [], loiDan = '', skipExisting = true }) {
+  async function fillPrescription({ map = {}, drugs = [], loiDan = '', skipExisting = true, speed = 'normal' }) {
+    setActiveSpeed(speed);
+    const cfg = getSpeedCfg();
     const hasThuoc = Boolean(map.thuoc && document.querySelector(map.thuoc));
     const hasBtnChon = Boolean(map.btnChon && document.querySelector(map.btnChon));
     if (!hasThuoc || !hasBtnChon) return { matchedFrame: false };
@@ -1396,7 +1464,7 @@
           failed.push(`Thuốc #${i + 1}: không chọn được kho "${d.kho}"`);
           continue;
         }
-        await sleep(450);
+        await waitForSelect2Settled(map.kho, d.kho, 1100);
       }
 
       if (rxAborted) break;
@@ -1409,7 +1477,15 @@
         failed.push(`Thuốc #${i + 1}: không tìm thấy "${d.tenThuoc || d.thuoc}"`);
         continue;
       }
-      await sleep(400);
+      await waitUntil(
+        () => {
+          if (isHisAjaxBusy()) return false;
+          const btn = safeFindEl(map.btnChon);
+          const qty = safeFindEl(map.soLuong);
+          return (!btn || !btn.disabled) && (!qty || !qty.disabled);
+        },
+        { timeoutMs: Math.round(1200 * cfg.scale), settleMs: cfg.settle, abortCheck: () => rxAborted }
+      );
 
       if (rxAborted) break;
 
@@ -1418,7 +1494,7 @@
       await fillQuickInput(map.soLan, d.soLan);
       await fillQuickInput(map.soNgay, d.soNgay);
       await fillQuickInput(map.cachDung, d.cachDung);
-      await sleep(260);
+      await sleep(Math.round(140 * cfg.scale));
 
       let lieuDungInputEl = null;
       if (d.lieuDung) {
@@ -1429,16 +1505,17 @@
         } else if (map.lieuDung) {
           await fillQuickInput(map.lieuDung, d.lieuDung);
         }
-        await sleep(120);
+        await sleep(cfg.settle);
       }
 
       if (rxAborted) break;
 
       if (d.lieuDung && lieuDungInputEl && lieuDungInputEl.value !== String(d.lieuDung)) {
         setNativeValue(lieuDungInputEl, String(d.lieuDung), { blur: false });
-        await sleep(60);
+        await sleep(50);
       }
 
+      const prevDrugCount = capturePrescription({ map, silent: true })?.drugs?.length || 0;
       const btnChon = document.querySelector(map.btnChon);
       if (!btnChon) {
         failed.push(`Thuốc #${i + 1}: mất nút Chọn`);
@@ -1448,7 +1525,7 @@
       highlight(btnChon, '#0ea5e9');
       success++;
 
-      await waitForDrugCleared(map.thuoc, 3500);
+      await waitForDrugCleared(map.thuoc, cfg.clearTimeout, map, prevDrugCount);
     }
 
     if (!rxAborted && loiDan && map.loiDan) {
@@ -1488,7 +1565,10 @@
     const cols = {};
     headers.forEach((h, idx) => {
       if (!h) return;
-      if (cols.dichVu === undefined && (h === 'dịch vụ' || h.startsWith('dịch vụ') || h.includes('tên dịch vụ'))) {
+      if (
+        cols.dichVu === undefined &&
+        (h === 'dịch vụ' || h.startsWith('dịch vụ') || h.includes('tên dịch vụ') || h.includes('thông tin chỉ định'))
+      ) {
         cols.dichVu = idx;
       } else if (cols.chiTiet === undefined && (h === 'chi tiết' || h.includes('mô tả') || h.includes('chi tiết'))) {
         cols.chiTiet = idx;
@@ -1517,7 +1597,7 @@
       } catch {}
     }
 
-    if (!targetTable) {
+    if (!targetTable || !detected) {
       const visibleTables = Array.from(document.querySelectorAll('table')).filter((t) => {
         if (!isVisible(t)) return false;
         if (t.closest('.select2-container, .select2-dropdown, #select2-drop')) return false;
@@ -1690,37 +1770,38 @@
 
   async function waitForServiceRoomReady(noiEl, timeoutMs = 1400) {
     if (!noiEl) return;
+    const cfg = getSpeedCfg();
     const container = getSelect2Container(noiEl);
     const origin = noiEl.tagName === 'SELECT' ? noiEl : getSelect2Origin(container);
-    const start = Date.now();
-    while (Date.now() - start < timeoutMs) {
-      if (rxAborted) return;
-      const curText = container ? getSelect2Text(container) : origin?.options?.[origin.selectedIndex]?.text || '';
-      const optCount = origin?.tagName === 'SELECT' ? origin.options?.length || 0 : 0;
-      if (curText.trim() || optCount > 1) {
-        await sleep(160);
-        return;
-      }
-      await sleep(120);
-    }
+    await waitUntil(
+      () => {
+        if (isHisAjaxBusy()) return false;
+        const curText = container ? getSelect2Text(container) : origin?.options?.[origin.selectedIndex]?.text || '';
+        const optCount = origin?.tagName === 'SELECT' ? origin.options?.length || 0 : 0;
+        return Boolean(curText.trim() || optCount > 1);
+      },
+      { timeoutMs: Math.round(timeoutMs * cfg.scale), settleMs: cfg.settle, abortCheck: () => rxAborted }
+    );
   }
 
-  async function waitForServiceCleared(dichVuSelector, timeoutMs = 2800) {
+  async function waitForServiceCleared(dichVuSelector, timeoutMs = null, map = null, prevCount = -1) {
+    const cfg = getSpeedCfg();
     const el = document.querySelector(dichVuSelector);
     if (!el) return false;
     const container = getSelect2Container(el);
-    const start = Date.now();
-
-    while (Date.now() - start < timeoutMs) {
-      if (rxAborted) return false;
-      const txt = container ? normalize(getSelect2Text(container)) : normalize(el.value);
-      if (!txt || txt === 'dịch vụ' || txt === 'chọn dịch vụ') {
-        await sleep(220);
-        return true;
-      }
-      await sleep(140);
-    }
-    return false;
+    return waitUntil(
+      () => {
+        if (isHisAjaxBusy()) return false;
+        const txt = container ? normalize(getSelect2Text(container)) : normalize(el.value);
+        if (!txt || txt === 'dịch vụ' || txt === 'chọn dịch vụ') return true;
+        if (map && prevCount >= 0) {
+          const curCount = captureServices({ map, silent: true })?.services?.length || 0;
+          if (curCount > prevCount) return true;
+        }
+        return false;
+      },
+      { timeoutMs: timeoutMs || cfg.clearTimeout, settleMs: cfg.settle, abortCheck: () => rxAborted }
+    );
   }
 
   function isDuplicateService(svc, existingServices = []) {
@@ -1742,7 +1823,9 @@
     });
   }
 
-  async function fillServices({ map = {}, services = [], skipExisting = true }) {
+  async function fillServices({ map = {}, services = [], skipExisting = true, speed = 'normal' }) {
+    setActiveSpeed(speed);
+    const cfg = getSpeedCfg();
     const hasDv = Boolean(map.dichVu && document.querySelector(map.dichVu));
     const hasBtn = Boolean(map.btnChon && document.querySelector(map.btnChon));
     if (!hasDv || !hasBtn) return { matchedFrame: false };
@@ -1768,7 +1851,7 @@
           failed.push(`DV #${i + 1}: không chọn được đối tượng "${s.doiTuong}"`);
           continue;
         }
-        await sleep(220);
+        await waitForSelect2Settled(map.doiTuong, s.doiTuong, 800);
       }
 
       if (rxAborted) break;
@@ -1778,7 +1861,7 @@
         failed.push(`DV #${i + 1}: không tìm thấy "${s.tenDichVu || s.dichVu}"`);
         continue;
       }
-      await sleep(320);
+      await waitForSelect2Settled(map.dichVu, s.dichVu, 1000);
 
       if (rxAborted) break;
 
@@ -1802,7 +1885,7 @@
 
       if (s.noiThucHien && noiEl) {
         await selectHisDropdown(noiEl, s.noiThucHien, { skipIfMatched: true });
-        await sleep(220);
+        await waitForSelect2Settled(noiEl, s.noiThucHien, 700);
 
         // Chống trường hợp AJAX HIS nạp trễ ghi đè lại phòng mặc định (VD: RHM M01)
         const noiContainer = getSelect2Container(noiEl);
@@ -1811,7 +1894,7 @@
           : noiEl.options?.[noiEl.selectedIndex]?.text || '';
         if (!isDropdownTextMatched(curNoiText, s.noiThucHien)) {
           await selectHisDropdown(noiEl, s.noiThucHien, { skipIfMatched: false });
-          await sleep(200);
+          await waitForSelect2Settled(noiEl, s.noiThucHien, 700);
         }
       }
 
@@ -1831,7 +1914,7 @@
       btnChon.focus();
       btnChon.click();
 
-      let cleared = await waitForServiceCleared(map.dichVu, 2400);
+      let cleared = await waitForServiceCleared(map.dichVu, cfg.clearTimeout, map, prevCount);
       if (!cleared && !rxAborted) {
         const afterCount1 = captureServices({ map, silent: true })?.services?.length || 0;
         if (afterCount1 > prevCount) {
@@ -1840,7 +1923,7 @@
           // Thử kích hoạt lại Thời gian thực hiện + bấm Chọn thêm 1 lần nếu bảng lịch vừa nuốt cú click
           await ensureServiceTimeFilled(map, noiEl);
           document.querySelector(map.btnChon)?.click();
-          cleared = await waitForServiceCleared(map.dichVu, 2200);
+          cleared = await waitForServiceCleared(map.dichVu, cfg.clearTimeout, map, prevCount);
         }
       }
 
@@ -4777,7 +4860,7 @@
   }
 
   window.__HIS_AUTOFILL__ = {
-    version: 32,
+    version: 33,
     destroy,
     autoDetectHisFields,
     showToast,

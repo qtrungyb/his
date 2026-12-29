@@ -90,6 +90,13 @@
     return base ? `${base}/his_global_map.json` : '';
   }
 
+  function buildLibraryEndpoint(cfg, itemId = '') {
+    const base = normalizeDbUrl(cfg?.dbUrl);
+    if (!base) return '';
+    const cleanId = String(itemId || '').trim();
+    return cleanId ? `${base}/his_library/${encodeURIComponent(cleanId)}.json` : `${base}/his_library.json`;
+  }
+
   function toArray(val) {
     if (Array.isArray(val)) return val.filter((x) => x !== null && x !== undefined);
     if (val && typeof val === 'object') {
@@ -139,6 +146,7 @@
         floatingBar: false,
         fillMode: 'skip',
         overwriteIcdPhu: false,
+        speedMode: 'normal',
         ...(raw.uiPrefs && typeof raw.uiPrefs === 'object' ? raw.uiPrefs : {})
       },
       catalog: {
@@ -437,7 +445,71 @@
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return true;
   }
+  // ==================== THƯ VIỆN MẪU CHUNG THEO CHUYÊN KHOA ====================
 
+  async function fetchLibrary(cfg) {
+    const url = buildLibraryEndpoint(cfg);
+    if (!url) throw new Error('Thiếu Firebase Database URL.');
+    const res = await authedFetch(url, { method: 'GET', cache: 'no-store' }, cfg);
+    if (!res.ok) throw new Error(`Không tải được Thư viện (HTTP ${res.status})`);
+    const raw = await res.json();
+    if (!raw || typeof raw !== 'object') return [];
+    return Object.entries(raw)
+      .filter(([, v]) => v && typeof v === 'object' && v.combo)
+      .map(([k, v]) => ({ id: k, ...v }))
+      .sort((a, b) => Number(b.publishedAt || 0) - Number(a.publishedAt || 0));
+  }
+
+  async function publishToLibrary(combo, sourceData, specialty, adminUser, cfg, note = '') {
+    if (!combo?.id) throw new Error('Thiếu thông tin kịch bản.');
+    const cleanSpec = String(specialty || '').trim() || 'Chung';
+    const baseId = String(combo.id).replace(/^(?:sh_|lib_)/, '');
+    const libId = `lib_${baseId}`;
+
+    const formObj = (sourceData.templates || []).find((t) => t.id === combo.formId) || null;
+    const icdObj = (sourceData.icdTemplates || []).find((x) => x.id === combo.icdId) || null;
+    const svcObj = (sourceData.svcTemplates || []).find((s) => s.id === combo.svcId) || null;
+    const rxObj = (sourceData.rxTemplates || []).find((r) => r.id === combo.rxId) || null;
+
+    const payload = {
+      id: libId,
+      name: combo.name,
+      specialty: cleanSpec,
+      note: String(note || '').trim(),
+      publishedBy: adminUser?.displayName || adminUser?.username || 'Admin',
+      publishedAt: Date.now(),
+      combo: {
+        name: combo.name,
+        pullOrderProgress: Boolean(combo.pullOrderProgress)
+      },
+      formObj: formObj ? JSON.parse(JSON.stringify(formObj)) : null,
+      icdObj: icdObj ? JSON.parse(JSON.stringify(icdObj)) : null,
+      svcObj: svcObj ? JSON.parse(JSON.stringify(svcObj)) : null,
+      rxObj: rxObj ? JSON.parse(JSON.stringify(rxObj)) : null
+    };
+
+    const url = buildLibraryEndpoint(cfg, libId);
+    const res = await authedFetch(
+      url,
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      },
+      cfg
+    );
+    if (!res.ok) throw new Error(`Không đăng được lên Thư viện (HTTP ${res.status})`);
+    return payload;
+  }
+
+  async function deleteLibraryItem(itemId, cfg) {
+    const cleanId = String(itemId || '').trim();
+    if (!cleanId) return false;
+    const url = buildLibraryEndpoint(cfg, cleanId);
+    const res = await authedFetch(url, { method: 'DELETE' }, cfg);
+    if (!res.ok) throw new Error(`Không xóa được mẫu Thư viện (HTTP ${res.status})`);
+    return true;
+  }
   // ==================== ĐỒNG BỘ KHO RIÊNG & PHÂN CHIA MẪU ====================
 
   async function pull(cfg, explicitToken = '') {
@@ -757,6 +829,9 @@
     deleteUserProfile,
     pullGlobalMap,
     pushGlobalMap,
+	fetchLibrary,
+    publishToLibrary,
+    deleteLibraryItem,
     distributeCombosToUser,
     fetchUserCombos,
     revokeCombosFromUser,

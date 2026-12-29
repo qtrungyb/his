@@ -120,13 +120,13 @@ async function ensureContentScript(tabId) {
   try {
     checkRes = await chrome.scripting.executeScript({
       target,
-      func: () => window.__HIS_AUTOFILL__?.version === 32
+      func: () => window.__HIS_AUTOFILL__?.version === 33
     });
   } catch {
     target = { tabId, allFrames: false };
     checkRes = await chrome.scripting.executeScript({
       target,
-      func: () => window.__HIS_AUTOFILL__?.version === 32
+      func: () => window.__HIS_AUTOFILL__?.version === 33
     });
   }
 
@@ -220,6 +220,21 @@ async function isSelectorVisibleAllFrames(tabId, selector) {
     args: [selector]
   });
   return res.some((r) => r.result);
+}
+async function waitForSelectorVisibleAllFrames(tabId, selector, maxMs = 2400, intervalMs = 100) {
+  if (!selector) {
+    await sleep(Math.min(maxMs, 400));
+    return false;
+  }
+  const start = Date.now();
+  while (Date.now() - start < maxMs) {
+    if (await isSelectorVisibleAllFrames(tabId, selector)) {
+      await sleep(80);
+      return true;
+    }
+    await sleep(intervalMs);
+  }
+  return false;
 }
 // =========================================================================
 // LẤY DIỄN BIẾN BỆNH TỪ Y LỆNH (XUYÊN TAB + NHỚ TẠM RAM, KHÓA ĐÚNG BỆNH NHÂN)
@@ -426,7 +441,7 @@ async function runPrevRxOnTab(tabId, { entryId = null, customDrugs = null, custo
   if (!tabId) return { ok: false, msg: 'Không xác định được tab HIS.' };
   if (activeRuns.has(tabId)) return { ok: false, msg: 'Đang có thao tác khác chạy trên tab này.' };
 
-  const data = await chrome.storage.local.get([STORAGE_KEYS.auth, STORAGE_KEYS.rxMap, STORAGE_KEYS.comboConfig]);
+  const data = await chrome.storage.local.get([STORAGE_KEYS.auth, STORAGE_KEYS.rxMap, STORAGE_KEYS.comboConfig, STORAGE_KEYS.uiPrefs]);
   if (!data[STORAGE_KEYS.auth]?.uid) {
     const msg = 'Vui lòng đăng nhập HIS Auto-Fill để sử dụng.';
     await showPageToast(tabId, msg, '#d97706');
@@ -466,6 +481,7 @@ async function runPrevRxOnTab(tabId, { entryId = null, customDrugs = null, custo
   const loiDan = customLoiDan !== null ? customLoiDan : entry.loiDan || '';
   let rxMap = data[STORAGE_KEYS.rxMap] || {};
   const comboConfig = { rxTabBtn: '', tabDelayMs: 600, ...(data[STORAGE_KEYS.comboConfig] || {}) };
+  const speedMode = data[STORAGE_KEYS.uiPrefs]?.speedMode || 'normal';
 
   const runState = { aborted: false };
   activeRuns.set(tabId, runState);
@@ -479,7 +495,8 @@ async function runPrevRxOnTab(tabId, { entryId = null, customDrugs = null, custo
       const rxVisible = rxMap.thuoc ? await isSelectorVisibleAllFrames(tabId, rxMap.thuoc) : false;
       if (!rxVisible) {
         await clickSelectorAllFrames(tabId, comboConfig.rxTabBtn);
-        await sleep(Math.max(150, Number(comboConfig.tabDelayMs) || 600));
+        const tabTimeout = Math.max(1500, Number(comboConfig.tabDelayMs) || 600) * (speedMode === 'slow' ? 1.6 : 1);
+        await waitForSelectorVisibleAllFrames(tabId, rxMap.thuoc, tabTimeout);
       }
     }
 
@@ -494,7 +511,8 @@ async function runPrevRxOnTab(tabId, { entryId = null, customDrugs = null, custo
       map: rxMap,
       drugs,
       loiDan,
-      skipExisting: true
+      skipExisting: true,
+	  speed: speedMode
     });
     const activeFrame = res.find((r) => r.matchedFrame);
 
@@ -686,7 +704,9 @@ async function runComboOnTab(tabId, { comboId = null, slotIndex = null, steps = 
   let svcMap = data[STORAGE_KEYS.svcMap] || {};
   const rxTemplates = Array.isArray(data[STORAGE_KEYS.rxTemplates]) ? data[STORAGE_KEYS.rxTemplates] : [];
   let rxMap = data[STORAGE_KEYS.rxMap] || {};
-  const uiPrefs = { fillMode: 'skip', overwriteIcdPhu: false, ...(data[STORAGE_KEYS.uiPrefs] || {}) };
+  const uiPrefs = { fillMode: 'skip', overwriteIcdPhu: false, speedMode: 'normal', ...(data[STORAGE_KEYS.uiPrefs] || {}) };
+  const speedMode = uiPrefs.speedMode || 'normal';
+  const stepGapMs = speedMode === 'fast' ? 80 : speedMode === 'slow' ? 320 : 150;
 
   let combo = null;
   if (comboId) {
@@ -762,7 +782,7 @@ async function runComboOnTab(tabId, { comboId = null, slotIndex = null, steps = 
       res.forEach((r) => (r.filledIndices || []).forEach((i) => filled.add(i)));
       summary.push(`Mẫu ${filled.size}/${activeForm.fields.length}`);
       if (filled.size === 0) hasWarning = true;
-      await sleep(220);
+      await sleep(stepGapMs);
     }
 	if (activeOrder && !runState.aborted) {
       stepNo++;
@@ -777,7 +797,7 @@ async function runComboOnTab(tabId, { comboId = null, slotIndex = null, steps = 
         summary.push(orderRes.shortMsg || 'Chưa thấy Y lệnh');
         hasWarning = true;
       }
-      await sleep(180);
+      await sleep(stepGapMs);
     }
     if (icdObj && !runState.aborted) {
       stepNo++;
@@ -786,7 +806,8 @@ async function runComboOnTab(tabId, { comboId = null, slotIndex = null, steps = 
         map: icdMap,
         benhChinh: icdObj.benhChinh || '',
         benhPhu: icdObj.benhPhu || '',
-        overwriteSecondary: Boolean(uiPrefs.overwriteIcdPhu)
+        overwriteSecondary: Boolean(uiPrefs.overwriteIcdPhu),
+        speed: speedMode
       });
       const hit = res.find((r) => r.matchedFrame);
       if (hit?.healedIcdMap) {
@@ -802,7 +823,7 @@ async function runComboOnTab(tabId, { comboId = null, slotIndex = null, steps = 
       } else {
         summary.push('ICD OK');
       }
-      await sleep(220);
+      await sleep(stepGapMs);
     }
 
     if (activeSvc && !runState.aborted) {
@@ -810,7 +831,8 @@ async function runComboOnTab(tabId, { comboId = null, slotIndex = null, steps = 
       await emitProgress(`Bước ${stepNo}/${totalSteps}: Đang chỉ định ${activeSvc.services.length} dịch vụ...`);
       const res = await execAllFrames(tabId, 'fillServices', {
         map: svcMap,
-        services: activeSvc.services
+        services: activeSvc.services,
+        speed: speedMode
       });
       const svcFrame = res.find((r) => r.matchedFrame);
       if (svcFrame?.healedSvcMap) {
@@ -825,7 +847,7 @@ async function runComboOnTab(tabId, { comboId = null, slotIndex = null, steps = 
         summary.push(`DV ${svcFrame.success}/${svcFrame.total}${skipTxt}`);
         if (svcFrame.failed?.length || svcFrame.aborted) hasWarning = true;
       }
-      await sleep(220);
+      await sleep(stepGapMs);
     }
 
     if (activeRx && !runState.aborted) {
@@ -835,7 +857,8 @@ async function runComboOnTab(tabId, { comboId = null, slotIndex = null, steps = 
         if (!rxVisible) {
           await emitProgress(`Bước ${stepNo}/${totalSteps}: Tự chuyển sang tab Kê đơn...`);
           await clickSelectorAllFrames(tabId, comboConfig.rxTabBtn);
-          await sleep(Math.max(150, Number(comboConfig.tabDelayMs) || 600));
+          const tabTimeout = Math.max(1500, Number(comboConfig.tabDelayMs) || 600) * (speedMode === 'slow' ? 1.6 : 1);
+          await waitForSelectorVisibleAllFrames(tabId, rxMap.thuoc, tabTimeout);
         }
       }
 
@@ -844,7 +867,8 @@ async function runComboOnTab(tabId, { comboId = null, slotIndex = null, steps = 
         const res = await execAllFrames(tabId, 'fillPrescription', {
           map: rxMap,
           drugs: activeRx.drugs,
-          loiDan: activeRx.loiDan || ''
+          loiDan: activeRx.loiDan || '',
+          speed: speedMode
         });
         const activeFrame = res.find((r) => r.matchedFrame);
         if (activeFrame?.healedRxMap) {
