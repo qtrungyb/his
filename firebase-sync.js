@@ -98,6 +98,17 @@
     return cleanId ? `${base}/his_library/${encodeURIComponent(cleanId)}.json` : `${base}/his_library.json`;
   }
 
+  function normalizeOrderBlocks(raw) {
+    const b = raw && typeof raw === 'object' ? raw : {};
+    return {
+      intro: b.intro !== false,
+      current: b.current !== false,
+      vitals: b.vitals !== false,
+      exam: b.exam !== false,
+      cls: b.cls !== false
+    };
+  }
+
   function toArray(val) {
     if (Array.isArray(val)) return val.filter((x) => x !== null && x !== undefined);
     if (val && typeof val === 'object') {
@@ -153,6 +164,14 @@
         overwriteIcdPhu: false,
         speedMode: 'normal',
         ...(raw.uiPrefs && typeof raw.uiPrefs === 'object' ? raw.uiPrefs : {}),
+        orderBlocks: {
+          intro: true,
+          current: true,
+          vitals: true,
+          exam: true,
+          cls: true,
+          ...(raw.uiPrefs?.orderBlocks && typeof raw.uiPrefs.orderBlocks === 'object' ? raw.uiPrefs.orderBlocks : {})
+        },
         floatComboIds: toArray(raw.uiPrefs?.floatComboIds)
       },
       catalog: {
@@ -209,6 +228,13 @@
       group: String(user.group !== undefined ? user.group : prev.group || '').trim(),
       role: user.role === 'admin' ? 'admin' : 'user',
       canEdit: user.role === 'admin' ? true : Boolean(user.canEdit),
+      orderBlocks: normalizeOrderBlocks(user.orderBlocks !== undefined ? user.orderBlocks : prev.orderBlocks),
+      allowOrderPicker:
+        user.role === 'admin'
+          ? true
+          : user.allowOrderPicker !== undefined
+          ? Boolean(user.allowOrderPicker)
+          : Boolean(prev.allowOrderPicker),
       active: user.active !== false,
       workspace: sanitizeWorkspace(user.workspace || prev.workspace || toShortUsername(username || uid)),
       idToken: tokens?.idToken || prev.idToken || '',
@@ -399,6 +425,8 @@
       group: String(userObj.group || '').trim(),
       role: userObj.role === 'admin' ? 'admin' : 'user',
       canEdit: userObj.role === 'admin' ? true : Boolean(userObj.canEdit),
+      orderBlocks: normalizeOrderBlocks(userObj.orderBlocks),
+      allowOrderPicker: userObj.role === 'admin' ? true : Boolean(userObj.allowOrderPicker),
       active: userObj.active !== false,
       workspace: sanitizeWorkspace(userObj.workspace || toShortUsername(username)),
       createdAt: userObj.createdAt || Date.now(),

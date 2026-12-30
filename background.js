@@ -122,13 +122,13 @@ async function ensureContentScript(tabId) {
   try {
     checkRes = await chrome.scripting.executeScript({
       target,
-      func: () => window.__HIS_AUTOFILL__?.version === 34
+      func: () => window.__HIS_AUTOFILL__?.version === 36
     });
   } catch {
     target = { tabId, allFrames: false };
     checkRes = await chrome.scripting.executeScript({
       target,
-      func: () => window.__HIS_AUTOFILL__?.version === 34
+      func: () => window.__HIS_AUTOFILL__?.version === 36
     });
   }
 
@@ -324,6 +324,21 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
     }
   } catch {}
 });
+let lastProfileRefreshAt = 0;
+async function refreshUserProfileLazy() {
+  if (Date.now() - lastProfileRefreshAt < 45000) return;
+  lastProfileRefreshAt = Date.now();
+  try {
+    const cfg = await self.HisFirebaseSync.getSyncConfig();
+    const session = await self.HisFirebaseSync.getAuthSession();
+    if (!cfg?.enabled || !session?.uid) return;
+    const fresh = await self.HisFirebaseSync.fetchUser(session.uid, cfg).catch(() => null);
+    if (fresh && fresh.active !== false) {
+      await self.HisFirebaseSync.saveAuthSession(fresh);
+    }
+  } catch {}
+}
+
 chrome.tabs.onActivated.addListener(async ({ tabId }) => {
   await originsReady;
   const tab = await chrome.tabs.get(tabId).catch(() => null);
@@ -331,6 +346,7 @@ chrome.tabs.onActivated.addListener(async ({ tabId }) => {
   try {
     const origin = new URL(tab.url).origin;
     if (knownHisOrigins.has(origin)) {
+      refreshUserProfileLazy();
       await ensureContentScript(tabId).catch(() => {});
       chrome.tabs.sendMessage(tabId, { type: 'HIS_PREV_RX_UPDATED' }).catch(() => {});
     }
@@ -560,9 +576,38 @@ async function runPrevRxOnTab(tabId, { entryId = null, customDrugs = null, custo
     await notifyFloatingRunState(tabId, false, '');
   }
 }
-async function pullOrderToTab(tabId, { silentToast = false, appendSnapshot = false } = {}) {
+function normalizeOrderBlocks(raw) {
+  const b = raw && typeof raw === 'object' ? raw : {};
+  return {
+    intro: b.intro !== false,
+    current: b.current !== false,
+    vitals: b.vitals !== false,
+    exam: b.exam !== false,
+    cls: b.cls !== false
+  };
+}
+
+function hasAnyOrderBlock(blocks) {
+  const b = normalizeOrderBlocks(blocks);
+  return Boolean(b.intro || b.current || b.vitals || b.exam || b.cls);
+}
+
+async function resolveEffectiveOrderPolicy() {
+  const data = await chrome.storage.local.get([STORAGE_KEYS.auth, STORAGE_KEYS.uiPrefs]);
+  const auth = data[STORAGE_KEYS.auth] || null;
+  const isAdmin = auth?.role === 'admin';
+  const blocks = isAdmin
+    ? normalizeOrderBlocks(data[STORAGE_KEYS.uiPrefs]?.orderBlocks)
+    : normalizeOrderBlocks(auth?.orderBlocks);
+  const allowPicker = isAdmin || Boolean(auth?.allowOrderPicker);
+  return { isAdmin, blocks, allowPicker };
+}
+
+async function findMatchedOrderForTab(tabId) {
   const curTab = await chrome.tabs.get(tabId).catch(() => null);
-  if (!curTab?.id) return { ok: false, state: 'err', shortMsg: 'Lỗi tab HIS', msg: 'Không xác định được tab HIS.' };
+  if (!curTab?.id) {
+    return { ok: false, state: 'err', shortMsg: 'Lỗi tab HIS', msg: 'Không xác định được tab HIS.' };
+  }
   rememberHisOrigin(curTab.url);
   const targetPatient = await getTabPatientIdentity(tabId);
   let curOrigin = '';
@@ -631,8 +676,7 @@ async function pullOrderToTab(tabId, { silentToast = false, appendSnapshot = fal
 
   if (mismatchOrder) {
     const msg = `Chặn dán nhầm! Y lệnh đang mở là ${formatPatientTag(mismatchOrder.patient)} ≠ ${formatPatientTag(targetPatient)}.`;
-    await showPageToast(tabId, msg, '#dc2626');
-    return { ok: false, state: 'err', shortMsg: 'Y lệnh khác BN', msg };
+    return { ok: false, state: 'err', shortMsg: 'Y lệnh khác BN', msg, mismatch: true };
   }
 
   if (!matchedOrder) {
@@ -640,26 +684,94 @@ async function pullOrderToTab(tabId, { silentToast = false, appendSnapshot = fal
     const msg = sawEmptyOrderField
       ? 'Ô "Diễn biến bệnh" trong Y lệnh đang trống.'
       : `Chưa thấy Y lệnh của ${formatPatientTag(targetPatient)}. Hãy mở Y lệnh bệnh nhân này trước.`;
-    if (!silentToast) await showPageToast(tabId, msg, '#d97706');
     return { ok: false, state: 'warn', shortMsg, msg };
   }
 
-  // 3. Tách Lâm sàng (bỏ câu mở đầu hành chính) + CLS và đổ vào 2 ô đích
-  const splitRes = await execAllFrames(tabId, 'splitOrderProgress', {
-    rawText: matchedOrder.text,
-    stripAdminIntro: false
-  });
-  const parsed = splitRes.find((r) => r && (r.clinical || r.paraclinical)) || { clinical: '', paraclinical: '' };
+  return { ok: true, matchedOrder, patientTag: formatPatientTag(matchedOrder.patient) };
+}
 
-  if (!parsed.clinical && !parsed.paraclinical) {
-    const msg = 'Diễn biến bệnh trong Y lệnh đang trống.';
+async function previewOrderForTab(tabId) {
+  const policy = await resolveEffectiveOrderPolicy();
+  if (!policy.allowPicker) {
+    return {
+      ok: false,
+      state: 'warn',
+      shortMsg: 'Chỉ Admin có quyền',
+      msg: 'Tính năng chọn dòng từ Y lệnh chỉ dành cho Quản trị viên hoặc tài khoản được cấp quyền.'
+    };
+  }
+  const found = await findMatchedOrderForTab(tabId);
+  if (!found.ok) return found;
+
+  const blocks = policy.blocks;
+  const splitRes = await execAllFrames(tabId, 'splitOrderProgress', {
+    rawText: found.matchedOrder.text,
+    blocks
+  });
+  const parsed = splitRes.find((r) => r && (r.clinicalRaw || r.paraclinical)) || {
+    clinical: '',
+    clinicalRaw: '',
+    paraclinical: '',
+    blocks: { intro: '', current: '', vitals: '', exam: '' },
+    lines: [],
+    lineBlocks: []
+  };
+
+  if (!parsed.clinicalRaw && !parsed.paraclinical) {
+    return { ok: false, state: 'warn', shortMsg: 'Diễn biến trống', msg: 'Diễn biến bệnh trong Y lệnh đang trống.' };
+  }
+
+  return {
+    ok: true,
+    patientTag: found.patientTag,
+    defaultBlocks: blocks,
+    clinicalRaw: parsed.clinicalRaw || '',
+    paraclinical: parsed.paraclinical || '',
+    blocks: parsed.blocks || { intro: '', current: '', vitals: '', exam: '' },
+    lines: Array.isArray(parsed.lines) ? parsed.lines : [],
+    lineBlocks: Array.isArray(parsed.lineBlocks) ? parsed.lineBlocks : []
+  };
+}
+
+async function pullOrderToTab(tabId, { silentToast = false, appendSnapshot = false, orderBlocks = null } = {}) {
+  const policy = await resolveEffectiveOrderPolicy();
+  const blocks = policy.isAdmin && orderBlocks ? normalizeOrderBlocks(orderBlocks) : policy.blocks;
+  if (!policy.isAdmin && !hasAnyOrderBlock(blocks)) {
+    const msg = 'Tài khoản chưa được Quản trị viên cấp quyền sử dụng Lấy từ Y lệnh.';
+    if (!silentToast) await showPageToast(tabId, msg, '#d97706');
+    return { ok: false, state: 'warn', shortMsg: 'Chưa cấp quyền Y lệnh', msg };
+  }
+
+  const found = await findMatchedOrderForTab(tabId);
+  if (!found.ok) {
+    if (found.mismatch || !silentToast) {
+      await showPageToast(tabId, found.msg, found.state === 'err' ? '#dc2626' : '#d97706');
+    }
+    return found;
+  }
+
+  // 3. Tách Lâm sàng (theo 4 khối đã tích) + CLS và đổ vào 2 ô đích
+  const splitRes = await execAllFrames(tabId, 'splitOrderProgress', {
+    rawText: found.matchedOrder.text,
+    blocks
+  });
+  const parsed = splitRes.find((r) => r && (r.clinical || r.paraclinical || r.clinicalRaw)) || {
+    clinical: '',
+    paraclinical: ''
+  };
+
+  const clinicalOut = parsed.clinical || '';
+  const clsOut = blocks.cls ? parsed.paraclinical || '' : '';
+
+  if (!clinicalOut && !clsOut) {
+    const msg = 'Không có nội dung phù hợp với các khối đã chọn trong Y lệnh.';
     if (!silentToast) await showPageToast(tabId, msg, '#d97706');
     return { ok: false, state: 'warn', shortMsg: 'Diễn biến trống', msg };
   }
 
   const fillRes = await execAllFrames(tabId, 'fillFromOrderProgress', {
-    clinical: parsed.clinical,
-    paraclinical: parsed.paraclinical,
+    clinical: clinicalOut,
+    paraclinical: clsOut,
     appendSnapshot
   });
   const hit = fillRes.find((r) => r?.matchedFrame);
@@ -674,7 +786,7 @@ async function pullOrderToTab(tabId, { silentToast = false, appendSnapshot = fal
   if (hit.filledClinical) parts.push('Lâm sàng');
   if (hit.filledParaclinical) parts.push('CLS');
   const msg = parts.length
-    ? `Đã lấy ${parts.join(' & ')} từ Y lệnh (${formatPatientTag(matchedOrder.patient)}).`
+    ? `Đã lấy ${parts.join(' & ')} từ Y lệnh (${found.patientTag}).`
     : 'Không có nội dung mới để điền từ Y lệnh.';
 
   if (!silentToast) {
@@ -1034,7 +1146,24 @@ if (msg?.type === 'HIS_CACHE_ORDER_PROGRESS') {
         const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
         tabId = tab?.id;
       }
-      const res = await pullOrderToTab(tabId, { silentToast: false, appendSnapshot: false });
+      const res = await pullOrderToTab(tabId, {
+        silentToast: false,
+        appendSnapshot: false,
+        orderBlocks: msg.orderBlocks || null
+      });
+      sendResponse(res);
+    })();
+    return true;
+  }
+
+  if (msg?.type === 'HIS_PREVIEW_ORDER_PROGRESS') {
+    (async () => {
+      let tabId = msg.tabId || sender.tab?.id;
+      if (!tabId) {
+        const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+        tabId = tab?.id;
+      }
+      const res = await previewOrderForTab(tabId);
       sendResponse(res);
     })();
     return true;

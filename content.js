@@ -1,5 +1,5 @@
 (() => {
-  if (window.__HIS_AUTOFILL__?.version === 34) return;
+  if (window.__HIS_AUTOFILL__?.version === 36) return;
   try { window.__HIS_AUTOFILL__?.destroy?.(); } catch {}
   try { window.__HIS_AUTOFILL__?.stopPicker?.(); } catch {}
   document.querySelectorAll('#__his_autofill_float_host__').forEach((n) => n.remove());
@@ -4527,12 +4527,182 @@
     };
   }
 
+  const DEFAULT_ORDER_BLOCKS = { intro: true, current: true, vitals: true, exam: true, cls: true };
+
+  function normalizeOrderBlocks(raw) {
+    const b = raw && typeof raw === 'object' ? raw : {};
+    return {
+      intro: b.intro !== false,
+      current: b.current !== false,
+      vitals: b.vitals !== false,
+      exam: b.exam !== false,
+      cls: b.cls !== false
+    };
+  }
+
+  function parseOrderClinicalBlocks(clinicalRaw) {
+    const text = String(clinicalRaw || '').replace(/\r\n?/g, '\n').trim();
+    if (!text) {
+      return {
+        blocks: { intro: '', current: '', vitals: '', exam: '' },
+        lines: [],
+        lineBlocks: []
+      };
+    }
+
+    const BP_RE =
+      /(?:^|[\s,;.(•+–—/-])(?:ha|huyet\s*ap)\s*[:=]?\s*\d{2,3}\s*\/\s*\d{2,3}\b|\b\d{2,3}\s*\/\s*\d{2,3}\s*mmhg\b/i;
+    const PULSE_RE =
+      /(?:^|[\s,;.(•+–—/-])(?:mach\s*[:=]?\s*\d{2,3}\b|m\s*[:=]\s*\d{2,3}\s*(?:ck|l\/p|l\/ph|lan|nhip))/i;
+    const EXTRA_VITAL_RE =
+      /(?:^|[\s,;.(•+–—/-])(?:nhiet\s*do|nhip\s*tho|spo2|can\s*nang|chieu\s*cao|bmi|t\s*[:=]\s*3[5-9])\s*[:=]?\s*\d/i;
+    const CURRENT_RE =
+      /^(?:[*•+\-–—\d.)\s]*)(?:hien\s*tai|kham\s*hien\s*tai|tinh\s*trang\s*hien\s*tai|trieu\s*chung|lam\s*sang)\b/i;
+    const EXAM_RE =
+      /^(?:[*•+\-–—\d.)\s]*)(?:hoi\s*chung\s*nao|tim\b|phoi\b|bung\b|gan\b|lach\b|than\b|dau\s*hieu\s*than|cac\s*diem\s*nieu\s*quan|nieu\s*quan|tuan\s*hoan|ho\s*hap|tieu\s*hoa|tiet\s*nieu|than\s*kinh|co\s*xuong\s*khop|tai\s*mui\s*hong|rang\s*ham\s*mat|kham\s*(?:bo\s*phan|co\s*quan|toan\s*than)|da\s*niem\s*mac)/i;
+    const VITAL_TOKEN_RE =
+      /(?:(?:ha|huy[eế]t\s*[aá]p)\s*[:=]?\s*\d{2,3}\s*\/\s*\d{2,3}(?:\s*mmhg)?|\b\d{2,3}\s*\/\s*\d{2,3}\s*mmhg|(?:m[aạ]ch|(?:^|[\s,;.(•+–—/-])m)\s*[:=]?\s*\d{2,3}(?:\s*(?:ck|l[aầ]n|l|nh[iị]p)\s*\/\s*(?:ph[uú]t|ph|p))?)/gi;
+
+    // Tách mượt nếu bác sĩ viết liền "Hiện tại:" hoặc "HA:" trên cùng một dòng
+    const rawLines = text.split('\n').map((s) => s.trim()).filter(Boolean);
+    const splitLines = [];
+    for (const ln of rawLines) {
+      const mCur = /([.;])\s+(Hi[eệ]n\s*t[aạ]i\s*[:\-–—])/i.exec(ln);
+      const parts = mCur
+        ? [ln.slice(0, mCur.index + 1).trim(), ln.slice(mCur.index + mCur[0].indexOf(mCur[2])).trim()]
+        : [ln];
+      for (const p of parts) {
+        const mVit = /([.;])\s+((?:HA|Huy[eế]t\s*[aá]p|M[aạ]ch)\s*[:=]?\s*\d{2,3})/i.exec(p);
+        if (mVit) {
+          const p1 = p.slice(0, mVit.index + 1).trim();
+          const p2 = p.slice(mVit.index + mVit[0].indexOf(mVit[2])).trim();
+          if (p1) splitLines.push(p1);
+          if (p2) splitLines.push(p2);
+        } else if (p) {
+          splitLines.push(p);
+        }
+      }
+    }
+
+    const lines = [];
+    for (const ln of splitLines) {
+      const n = normViText(ln);
+      if (BP_RE.test(n) || PULSE_RE.test(n)) {
+        VITAL_TOKEN_RE.lastIndex = 0;
+        let lastEnd = -1;
+        let m;
+        while ((m = VITAL_TOKEN_RE.exec(ln)) !== null) {
+          lastEnd = m.index + m[0].length;
+        }
+        if (lastEnd > 0) {
+          const tail = ln.slice(lastEnd).trim();
+          if (tail.length >= 8 && /^[.;,\-–—]?\s*[A-Za-zÀ-ỹ]/.test(tail)) {
+            const nTail = normViText(tail);
+            if (!/\b(nhiet|t\b|nhip tho|spo2|can nang|chieu cao|bmi)\b/.test(nTail)) {
+              const head = ln.slice(0, lastEnd).replace(/[\s,;\-–—]+$/, '');
+              const cleanTail = tail.replace(/^[.;,\-–—\s]+/, '').trim();
+              if (head) lines.push(head);
+              if (cleanTail) lines.push(cleanTail);
+              continue;
+            }
+          }
+        }
+      }
+      lines.push(ln);
+    }
+
+    let vitalsStart = -1;
+    let vitalsEnd = -1;
+    for (let i = 0; i < lines.length; i++) {
+      const n = normViText(lines[i]);
+      if (BP_RE.test(n) || PULSE_RE.test(n)) {
+        if (vitalsStart < 0) {
+          vitalsStart = i;
+          vitalsEnd = i;
+        } else if (i <= vitalsEnd + 2) {
+          vitalsEnd = i;
+        }
+      } else if (vitalsStart >= 0 && i === vitalsEnd + 1 && EXTRA_VITAL_RE.test(n)) {
+        vitalsEnd = i;
+      }
+    }
+
+    let preExamEnd = vitalsStart >= 0 ? vitalsStart : lines.length;
+    if (vitalsStart < 0) {
+      for (let i = 1; i < lines.length; i++) {
+        if (EXAM_RE.test(normViText(lines[i]))) {
+          preExamEnd = i;
+          break;
+        }
+      }
+    }
+
+    let curStart = -1;
+    for (let i = 0; i < preExamEnd; i++) {
+      if (CURRENT_RE.test(normViText(lines[i]))) {
+        curStart = i;
+        break;
+      }
+    }
+
+    const lineBlocks = [];
+    const buckets = { intro: [], current: [], vitals: [], exam: [] };
+    for (let i = 0; i < lines.length; i++) {
+      let blk = 'intro';
+      if (vitalsStart >= 0 && i >= vitalsStart && i <= vitalsEnd) blk = 'vitals';
+      else if (vitalsStart >= 0 && i > vitalsEnd) blk = 'exam';
+      else if (vitalsStart < 0 && i >= preExamEnd) blk = 'exam';
+      else if (curStart >= 0) blk = i >= curStart ? 'current' : 'intro';
+      else blk = preExamEnd >= 2 && i > 0 ? 'current' : 'intro';
+
+      lineBlocks.push(blk);
+      buckets[blk].push(lines[i]);
+    }
+
+    return {
+      blocks: {
+        intro: buckets.intro.join('\n'),
+        current: buckets.current.join('\n'),
+        vitals: buckets.vitals.join('\n'),
+        exam: buckets.exam.join('\n')
+      },
+      lines,
+      lineBlocks
+    };
+  }
+
+  function composeClinicalFromBlocks(blocksObj, selectedBlocks, fallbackRaw = '') {
+    const sel = normalizeOrderBlocks(selectedBlocks);
+    if (sel.intro && sel.current && sel.vitals && sel.exam && fallbackRaw) {
+      return fallbackRaw;
+    }
+    const parts = [];
+    if (sel.intro && blocksObj.intro) parts.push(blocksObj.intro);
+    if (sel.current && blocksObj.current) parts.push(blocksObj.current);
+    if (sel.vitals && blocksObj.vitals) parts.push(blocksObj.vitals);
+    if (sel.exam && blocksObj.exam) parts.push(blocksObj.exam);
+    return parts.join('\n').trim();
+  }
+
   function splitOrderProgress(arg, opts = {}) {
     const rawText = typeof arg === 'object' && arg !== null ? arg.rawText : arg;
-    const stripAdminIntro =
-      typeof arg === 'object' && arg !== null ? Boolean(arg.stripAdminIntro) : Boolean(opts.stripAdminIntro);
+    const selBlocks =
+      typeof arg === 'object' && arg !== null && arg.blocks
+        ? normalizeOrderBlocks(arg.blocks)
+        : opts?.blocks
+        ? normalizeOrderBlocks(opts.blocks)
+        : DEFAULT_ORDER_BLOCKS;
     const normalizedText = String(rawText || '').replace(/\r\n?/g, '\n').trim();
-    if (!normalizedText) return { clinical: '', paraclinical: '' };
+    if (!normalizedText) {
+      return {
+        clinical: '',
+        clinicalRaw: '',
+        paraclinical: '',
+        blocks: { intro: '', current: '', vitals: '', exam: '' },
+        lines: [],
+        lineBlocks: []
+      };
+    }
 
     const CLS_LINE_RE =
       /^(?:[*•+–—\d.)\s]*)(?:(?:ket\s*qua|kq)\s*(?:xet\s*nghiem|can\s*lam\s*sang|xn|cls|cdha)\b|(?:can\s*lam\s*sang|cls)\s*(?:[:\-–—]|$)|(?:xet\s*nghiem|xn|cdha)\s*[:\-–—])/i;
@@ -4565,7 +4735,16 @@
       }
     }
 
-    return { clinical: clinicalRaw, paraclinical };
+    const parsed = parseOrderClinicalBlocks(clinicalRaw);
+    const clinical = composeClinicalFromBlocks(parsed.blocks, selBlocks, clinicalRaw);
+    return {
+      clinical,
+      clinicalRaw,
+      paraclinical,
+      blocks: parsed.blocks,
+      lines: parsed.lines,
+      lineBlocks: parsed.lineBlocks
+    };
   }
 
   function readOrderProgress(opts = {}) {
@@ -4674,43 +4853,533 @@
     orderCacheTimer = setTimeout(pushOrderCacheNow, 450);
   }
 
-  // Nút mini "⚡ Lấy từ Y lệnh" gắn gọn ngay cạnh nhãn "Dấu hiệu lâm sàng*"
+  // Nút kép "⚡ Lấy từ Y lệnh | ▾" (1 chạm theo khối đã phân quyền · ▾ chỉ Admin / tài khoản được cấp)
   let orderBtnLoggedIn = false;
+  let orderBtnIsAdmin = false;
+  let orderBtnAllowPicker = false;
+  let orderBlocksPref = { ...DEFAULT_ORDER_BLOCKS };
   let orderDomTimer = null;
+  let orderPopHost = null;
+
+  function hasAnyOrderBlock(blocks = orderBlocksPref) {
+    const b = normalizeOrderBlocks(blocks);
+    return Boolean(b.intro || b.current || b.vitals || b.exam || b.cls);
+  }
+
+  function applyOrderAuthState(auth, prefs) {
+    orderBtnLoggedIn = Boolean(auth?.uid);
+    orderBtnIsAdmin = auth?.role === 'admin';
+    orderBtnAllowPicker = orderBtnIsAdmin || Boolean(auth?.allowOrderPicker);
+    orderBlocksPref = orderBtnIsAdmin
+      ? normalizeOrderBlocks(prefs?.orderBlocks)
+      : normalizeOrderBlocks(auth?.orderBlocks);
+  }
+
+  function formatOrderBlocksHint(blocks = orderBlocksPref) {
+    const b = normalizeOrderBlocks(blocks);
+    const names = [];
+    if (b.intro) names.push('Đoạn đầu');
+    if (b.current) names.push('Hiện tại');
+    if (b.vitals) names.push('HA, mạch');
+    if (b.exam) names.push('Khám');
+    const clinPart = names.length === 4 ? 'Đủ Lâm sàng' : names.length ? names.join(' + ') : 'Không lấy Lâm sàng';
+    return `${clinPart}${b.cls ? ' · + CLS' : ''}`;
+  }
+
+  function closeOrderPullMenu() {
+    if (orderPopHost) {
+      orderPopHost.remove();
+      orderPopHost = null;
+    }
+  }
+
+  function applyDirectOrderFill(clinicalText, clsText, patientTag = '') {
+    closeOrderPullMenu();
+    const res = fillFromOrderProgress({
+      clinical: clinicalText || '',
+      paraclinical: clsText || '',
+      appendSnapshot: false
+    });
+    if (!res?.matchedFrame) {
+      showToast('Không thấy ô "Dấu hiệu lâm sàng" hoặc "Kết quả xét nghiệm" trên màn hình này.', '#d97706');
+      return;
+    }
+    const parts = [];
+    if (res.filledClinical) parts.push('Lâm sàng');
+    if (res.filledParaclinical) parts.push('CLS');
+    const msg = parts.length
+      ? `Đã lấy ${parts.join(' & ')} từ Y lệnh (${patientTag || 'bệnh nhân hiện tại'}).`
+      : 'Không có nội dung mới để điền từ Y lệnh.';
+    showToast(msg, parts.length ? '#059669' : '#d97706');
+    try {
+      chrome.runtime
+        .sendMessage({ type: 'HIS_ORDER_PULL_STATUS', msg, state: parts.length ? 'ok' : 'warn', showUndo: parts.length > 0 })
+        .catch(() => {});
+    } catch {}
+  }
+
+  function openOrderPullMenu(anchorEl) {
+    if (!anchorEl) return;
+    if (orderPopHost) {
+      closeOrderPullMenu();
+      return;
+    }
+
+    const rect = anchorEl.getBoundingClientRect();
+    const dark = isFloatDark();
+
+    orderPopHost = document.createElement('div');
+    orderPopHost.id = '__his_autofill_order_pop_host__';
+    Object.assign(orderPopHost.style, {
+      position: 'fixed',
+      zIndex: '2147483646',
+      left: `${Math.max(8, Math.min(rect.left, window.innerWidth - 360))}px`,
+      top: `${Math.min(rect.bottom + 5, window.innerHeight - 80)}px`
+    });
+    const shadow = orderPopHost.attachShadow({ mode: 'open' });
+    document.documentElement.appendChild(orderPopHost);
+
+    const renderShell = (bodyHtml, footerHtml = '') => {
+      shadow.innerHTML = `
+        <style>
+          :host {
+            all: initial;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+            font-variant-numeric: tabular-nums;
+            -webkit-font-smoothing: antialiased;
+          }
+          .pop {
+            --bg: rgba(255, 255, 255, 0.98);
+            --surface: #f8fafc;
+            --hover: rgba(37, 99, 235, 0.1);
+            --range: rgba(37, 99, 235, 0.12);
+            --border: rgba(15, 23, 42, 0.12);
+            --text: #0f172a;
+            --muted: #64748b;
+            --accent: #2563eb;
+            --accent-soft: rgba(37, 99, 235, 0.12);
+            --accent-ring: rgba(37, 99, 235, 0.3);
+            --ok: #059669;
+            --ok-soft: rgba(5, 150, 105, 0.12);
+            --warn: #d97706;
+            --shadow: 0 10px 28px rgba(15, 23, 42, 0.18), 0 2px 8px rgba(15, 23, 42, 0.08);
+            width: 348px;
+            max-width: calc(100vw - 16px);
+            background: var(--bg);
+            color: var(--text);
+            border: 1px solid var(--border);
+            border-radius: 11px;
+            box-shadow: var(--shadow);
+            backdrop-filter: blur(10px);
+            overflow: hidden;
+            user-select: none;
+          }
+          .pop.dark {
+            --bg: rgba(15, 23, 42, 0.97);
+            --surface: #111827;
+            --hover: rgba(59, 130, 246, 0.2);
+            --range: rgba(59, 130, 246, 0.18);
+            --border: rgba(255, 255, 255, 0.14);
+            --text: #f1f5f9;
+            --muted: #94a3b8;
+            --accent: #3b82f6;
+            --accent-soft: rgba(59, 130, 246, 0.22);
+            --accent-ring: rgba(59, 130, 246, 0.38);
+            --ok: #34d399;
+            --ok-soft: rgba(52, 211, 153, 0.16);
+            --warn: #fbbf24;
+            --shadow: 0 14px 36px rgba(0, 0, 0, 0.54), 0 2px 10px rgba(0, 0, 0, 0.32);
+          }
+          .head {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            padding: 7px 8px 7px 11px;
+            border-bottom: 1px solid var(--border);
+            font-size: 11.5px;
+            font-weight: 600;
+          }
+          .head-title {
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            min-width: 0;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+          }
+          .head-ico { color: var(--accent); display: inline-flex; flex-shrink: 0; }
+          .xbtn {
+            all: unset;
+            width: 22px;
+            height: 22px;
+            border-radius: 6px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            color: var(--muted);
+            cursor: pointer;
+            flex-shrink: 0;
+          }
+          .xbtn:hover { background: var(--hover); color: var(--text); }
+          .presets {
+            display: flex;
+            align-items: center;
+            gap: 4px;
+            padding: 6px 8px;
+            border-bottom: 1px solid var(--border);
+            background: var(--surface);
+            flex-wrap: wrap;
+          }
+          .pbtn {
+            all: unset;
+            flex: 1 1 auto;
+            text-align: center;
+            padding: 4px 7px;
+            border-radius: 6px;
+            font-size: 11px;
+            font-weight: 600;
+            cursor: pointer;
+            color: var(--accent);
+            background: var(--accent-soft);
+            border: 1px solid transparent;
+            white-space: nowrap;
+            transition: background 0.12s, color 0.12s, border-color 0.12s;
+          }
+          .pbtn:hover { background: var(--accent); color: #fff; }
+          .pbtn.dim { opacity: 0.45; }
+          .hint-bar {
+            padding: 5px 10px 3px;
+            font-size: 10.5px;
+            color: var(--muted);
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+          }
+          .lines {
+            padding: 3px 6px 6px;
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+            max-height: 250px;
+            overflow-y: auto;
+          }
+          .lines::-webkit-scrollbar { width: 4px; }
+          .lines::-webkit-scrollbar-thumb { background: var(--border); border-radius: 999px; }
+          .ln {
+            all: unset;
+            box-sizing: border-box;
+            width: 100%;
+            display: flex;
+            align-items: flex-start;
+            gap: 6px;
+            padding: 5px 7px;
+            border-radius: 7px;
+            cursor: pointer;
+            font-size: 11.5px;
+            line-height: 1.35;
+            color: var(--text);
+            border: 1px solid transparent;
+            transition: background 0.08s, border-color 0.08s;
+          }
+          .ln.in-range { background: var(--range); }
+          .ln.is-target { border-color: var(--accent-ring); background: var(--accent-soft); }
+          .num {
+            min-width: 18px;
+            height: 18px;
+            border-radius: 5px;
+            font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+            font-size: 10px;
+            font-weight: 700;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            background: rgba(100, 116, 139, 0.14);
+            color: var(--muted);
+            flex-shrink: 0;
+            margin-top: 1px;
+          }
+          .ln.in-range .num { background: var(--accent); color: #fff; }
+          .txt {
+            flex: 1;
+            min-width: 0;
+            display: -webkit-box;
+            -webkit-line-clamp: 2;
+            -webkit-box-orient: vertical;
+            overflow: hidden;
+            word-break: break-word;
+          }
+          .tag {
+            font-size: 9.5px;
+            font-weight: 600;
+            padding: 1px 5px;
+            border-radius: 4px;
+            flex-shrink: 0;
+            margin-top: 1px;
+            background: rgba(100, 116, 139, 0.12);
+            color: var(--muted);
+          }
+          .tag.t-intro { background: rgba(37, 99, 235, 0.12); color: var(--accent); }
+          .tag.t-current { background: rgba(124, 58, 237, 0.12); color: #7c3aed; }
+          .tag.t-vitals { background: var(--ok-soft); color: var(--ok); }
+          .pop.dark .tag.t-current { color: #a78bfa; }
+          .msg {
+            padding: 16px 12px;
+            text-align: center;
+            font-size: 12px;
+            color: var(--muted);
+            line-height: 1.45;
+          }
+          .msg.warn { color: var(--warn); }
+          .foot {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            padding: 6px 10px;
+            border-top: 1px solid var(--border);
+            background: var(--surface);
+            font-size: 11px;
+            color: var(--muted);
+          }
+          .chk-lbl {
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            cursor: pointer;
+            color: var(--text);
+            font-weight: 500;
+          }
+          .chk-lbl input { accent-color: var(--accent); cursor: pointer; margin: 0; }
+        </style>
+        <div class="pop${dark ? ' dark' : ''}" id="opPop">
+          ${bodyHtml}
+          ${footerHtml}
+        </div>
+      `;
+      shadow.getElementById('opClose')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        closeOrderPullMenu();
+      });
+      // Tự lật lên trên nếu popup bị tràn đáy màn hình
+      requestAnimationFrame(() => {
+        if (!orderPopHost) return;
+        const popRect = orderPopHost.getBoundingClientRect();
+        if (popRect.bottom > window.innerHeight - 8) {
+          const aboveTop = Math.max(8, rect.top - popRect.height - 6);
+          orderPopHost.style.top = `${Math.round(aboveTop)}px`;
+        }
+        if (popRect.right > window.innerWidth - 8) {
+          orderPopHost.style.left = `${Math.max(8, Math.round(window.innerWidth - popRect.width - 8))}px`;
+        }
+      });
+    };
+
+    renderShell(
+      `<div class="head">
+         <span class="head-title"><span class="head-ico"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg></span><span>Chọn đoạn lấy từ Y lệnh</span></span>
+         <button type="button" class="xbtn" id="opClose" title="Đóng">✕</button>
+       </div>
+       <div class="msg">Đang đọc Y lệnh của bệnh nhân...</div>`
+    );
+
+    try {
+      chrome.runtime.sendMessage({ type: 'HIS_PREVIEW_ORDER_PROGRESS' }, (resp) => {
+        if (!orderPopHost) return;
+        if (chrome.runtime.lastError || !resp?.ok) {
+          const errTxt = resp?.msg || 'Chưa tìm thấy Y lệnh của bệnh nhân này.';
+          renderShell(
+            `<div class="head">
+               <span class="head-title"><span class="head-ico"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg></span><span>Lấy từ Y lệnh</span></span>
+               <button type="button" class="xbtn" id="opClose" title="Đóng">✕</button>
+             </div>
+             <div class="msg warn">${escapeHtml(T(errTxt))}</div>`
+          );
+          return;
+        }
+
+        const blocks = resp.blocks || { intro: '', current: '', vitals: '', exam: '' };
+        const lines = Array.isArray(resp.lines) ? resp.lines : [];
+        const lineBlocks = Array.isArray(resp.lineBlocks) ? resp.lineBlocks : [];
+        const hasCls = Boolean(resp.paraclinical);
+        const defaultCls = resp.defaultBlocks ? resp.defaultBlocks.cls !== false : orderBlocksPref.cls !== false;
+        const blockLabels = { intro: 'Đầu', current: 'Hiện tại', vitals: 'HA/Mạch', exam: 'Khám' };
+
+        const presets = [
+          {
+            id: 'intro',
+            label: 'Đoạn đầu',
+            text: composeClinicalFromBlocks(blocks, { intro: true, current: false, vitals: false, exam: false })
+          },
+          {
+            id: 'current',
+            label: 'Đến Hiện tại',
+            text: composeClinicalFromBlocks(blocks, { intro: true, current: true, vitals: false, exam: false })
+          },
+          {
+            id: 'vitals',
+            label: 'Đến HA, mạch',
+            text: composeClinicalFromBlocks(blocks, { intro: true, current: true, vitals: true, exam: false })
+          },
+          {
+            id: 'full',
+            label: 'Đủ',
+            text: resp.clinicalRaw || lines.join('\n')
+          }
+        ];
+
+        const presetsHtml = presets
+          .map(
+            (p) =>
+              `<button type="button" class="pbtn${p.text ? '' : ' dim'}" data-preset="${p.id}" title="${escapeHtml(
+                p.text ? `Lấy nhanh: ${p.label}` : `Y lệnh không có mục ${p.label}`
+              )}">${p.label}</button>`
+          )
+          .join('');
+
+        const linesHtml = lines.length
+          ? lines
+              .map((ln, idx) => {
+                const blk = lineBlocks[idx] || 'exam';
+                return `<button type="button" class="ln" data-idx="${idx}" title="${escapeHtml(ln)}">
+                  <span class="num">${idx + 1}</span>
+                  <span class="txt">${escapeHtml(ln)}</span>
+                  <span class="tag t-${blk}">${blockLabels[blk] || 'Khám'}</span>
+                </button>`;
+              })
+              .join('')
+          : '<div class="msg">Không có dòng lâm sàng (chỉ có phần CLS)</div>';
+
+        const footHtml = `<div class="foot">
+          ${
+            hasCls
+              ? `<label class="chk-lbl"><input type="checkbox" id="opClsChk" ${defaultCls ? 'checked' : ''} /><span>Kèm KQ xét nghiệm (CLS)</span></label>`
+              : '<span>Chưa có mục KQ CLS</span>'
+          }
+          <span>${lines.length} dòng</span>
+        </div>`;
+
+        renderShell(
+          `<div class="head">
+             <span class="head-title" title="${escapeHtml(resp.patientTag || '')}"><span class="head-ico"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg></span><span>${escapeHtml(resp.patientTag || 'Y lệnh')}</span></span>
+             <button type="button" class="xbtn" id="opClose" title="Đóng">✕</button>
+           </div>
+           <div class="presets">${presetsHtml}</div>
+           <div class="hint-bar"><span>Chạm 1 dòng để lấy từ đầu đến hết dòng đó</span></div>
+           <div class="lines" id="opLines">${linesHtml}</div>`,
+          footHtml
+        );
+
+        const getClsOut = () => {
+          if (!hasCls) return '';
+          const cb = shadow.getElementById('opClsChk');
+          return !cb || cb.checked ? resp.paraclinical : '';
+        };
+
+        // 1. Nút chọn nhanh theo mốc chuẩn
+        shadow.querySelectorAll('.pbtn').forEach((pb) => {
+          pb.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const foundP = presets.find((x) => x.id === pb.dataset.preset);
+            const clin = foundP?.text || resp.clinicalRaw || '';
+            applyDirectOrderFill(clin, getClsOut(), resp.patientTag);
+          });
+        });
+
+        // 2. Chọn trực tiếp dòng dừng: hover tô xanh dòng 1..k, click đổ ngay 1..k
+        const lineBtns = Array.from(shadow.querySelectorAll('.ln'));
+        const clearHighlight = () => {
+          lineBtns.forEach((b) => {
+            b.classList.remove('in-range', 'is-target');
+          });
+        };
+        lineBtns.forEach((lb, idx) => {
+          lb.addEventListener('mouseenter', () => {
+            lineBtns.forEach((b, j) => {
+              b.classList.toggle('in-range', j <= idx);
+              b.classList.toggle('is-target', j === idx);
+            });
+          });
+          lb.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const clin = lines.slice(0, idx + 1).join('\n');
+            applyDirectOrderFill(clin, getClsOut(), resp.patientTag);
+          });
+        });
+        shadow.getElementById('opLines')?.addEventListener('mouseleave', clearHighlight);
+        window.HisTexts?.applyDom(shadow);
+      });
+    } catch {
+      closeOrderPullMenu();
+    }
+  }
+
+  function syncInlineOrderButtonHint() {
+    const hint = orderBtnAllowPicker
+      ? `Lấy từ Y lệnh (${formatOrderBlocksHint(orderBlocksPref)}) · Chuột phải hoặc bấm ▾ để chọn dòng`
+      : `Lấy từ Y lệnh (${formatOrderBlocksHint(orderBlocksPref)})`;
+    document.querySelectorAll('[data-his-af-inline="order-pull"]').forEach((btn) => {
+      btn.title = T(hint);
+    });
+    document.querySelectorAll('[data-his-af-btn="order-caret"]').forEach((caret) => {
+      caret.style.display = orderBtnAllowPicker ? 'inline-flex' : 'none';
+    });
+    if (!orderBtnAllowPicker) closeOrderPullMenu();
+  }
 
   function ensureInlineOrderPullButton() {
-    document.querySelectorAll('[data-his-af-inline="order-pull"]').forEach((btn) => {
-      if (!orderBtnLoggedIn) btn.remove();
+    const canShow = orderBtnLoggedIn && (orderBtnIsAdmin || hasAnyOrderBlock(orderBlocksPref) || orderBtnAllowPicker);
+    document.querySelectorAll('[data-his-af-inline="order-pull"], [data-his-af-inline="order-pull-group"]').forEach((el) => {
+      if (!canShow) el.remove();
     });
-    if (!orderBtnLoggedIn) return;
+    if (!canShow) {
+      document.querySelectorAll('[data-his-order-btn-mounted="1"]').forEach((ta) => {
+        delete ta.dataset.hisOrderBtnMounted;
+      });
+      closeOrderPullMenu();
+      return;
+    }
 
     const { clinicalEl, clinicalLabelEl } = findDischargeTargetFields();
     if (!clinicalEl) return;
-    if (clinicalEl.dataset.hisOrderBtnMounted === '1' && document.querySelector('[data-his-af-inline="order-pull"]')) {
+    if (
+      clinicalEl.dataset.hisOrderBtnMounted === '1' &&
+      document.querySelector('[data-his-af-inline="order-pull-group"]')
+    ) {
+      syncInlineOrderButtonHint();
       return;
     }
+
+    const group = document.createElement('span');
+    group.dataset.hisAfInline = 'order-pull-group';
+    Object.assign(group.style, {
+      display: 'inline-flex',
+      alignItems: 'stretch',
+      marginLeft: clinicalLabelEl ? '8px' : '0',
+      marginBottom: clinicalLabelEl ? '0' : '4px',
+      borderRadius: '5px',
+      overflow: 'hidden',
+      border: '1px solid rgba(37,99,235,0.34)',
+      verticalAlign: 'middle'
+    });
 
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.dataset.hisAfInline = 'order-pull';
-    btn.title = 'Tự lấy Diễn biến bệnh từ Y lệnh (cùng bệnh nhân) và tách vào Lâm sàng + CLS';
     btn.innerHTML =
       '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:-1px;margin-right:3px;"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg>Lấy từ Y lệnh';
     Object.assign(btn.style, {
       display: 'inline-flex',
       alignItems: 'center',
-      marginLeft: clinicalLabelEl ? '8px' : '0',
-      marginBottom: clinicalLabelEl ? '0' : '4px',
-      padding: '1px 8px',
-      borderRadius: '5px',
-      border: '1px solid rgba(37,99,235,0.32)',
+      padding: '1px 7px',
+      border: 'none',
       background: 'rgba(37,99,235,0.09)',
       color: '#2563eb',
       fontSize: '11px',
       fontWeight: '600',
       lineHeight: '1.5',
-      cursor: 'pointer',
-      verticalAlign: 'middle'
+      cursor: 'pointer'
     });
 
     btn.addEventListener('mouseenter', () => {
@@ -4724,6 +5393,7 @@
     btn.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
+      closeOrderPullMenu();
       btn.disabled = true;
       btn.style.opacity = '0.6';
       try {
@@ -4736,18 +5406,59 @@
         btn.style.opacity = '1';
       }
     });
+    btn.addEventListener('contextmenu', (e) => {
+      if (!orderBtnAllowPicker) return;
+      e.preventDefault();
+      e.stopPropagation();
+      openOrderPullMenu(group);
+    });
+
+    const caret = document.createElement('button');
+    caret.type = 'button';
+    caret.dataset.hisAfBtn = 'order-caret';
+    caret.title = T('Chọn nhanh đoạn hoặc chạm chọn trực tiếp dòng dừng trong Y lệnh');
+    caret.innerHTML =
+      '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>';
+    Object.assign(caret.style, {
+      display: 'inline-flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      padding: '1px 5px',
+      border: 'none',
+      borderLeft: '1px solid rgba(37,99,235,0.24)',
+      background: 'rgba(37,99,235,0.09)',
+      color: '#2563eb',
+      cursor: 'pointer'
+    });
+    caret.addEventListener('mouseenter', () => {
+      caret.style.background = '#2563eb';
+      caret.style.color = '#fff';
+    });
+    caret.addEventListener('mouseleave', () => {
+      caret.style.background = 'rgba(37,99,235,0.09)';
+      caret.style.color = '#2563eb';
+    });
+    caret.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!orderBtnAllowPicker) return;
+      openOrderPullMenu(group);
+    });
+
+    group.append(btn, caret);
 
     if (clinicalLabelEl && !clinicalLabelEl.contains(clinicalEl)) {
       const disp = window.getComputedStyle(clinicalLabelEl).display;
       if (disp === 'block' && !clinicalLabelEl.querySelector('button, input, select, textarea')) {
-        clinicalLabelEl.appendChild(btn);
+        clinicalLabelEl.appendChild(group);
       } else {
-        clinicalLabelEl.insertAdjacentElement('afterend', btn);
+        clinicalLabelEl.insertAdjacentElement('afterend', group);
       }
     } else {
-      clinicalEl.insertAdjacentElement('beforebegin', btn);
+      clinicalEl.insertAdjacentElement('beforebegin', group);
     }
     clinicalEl.dataset.hisOrderBtnMounted = '1';
+    syncInlineOrderButtonHint();
   }
   // =========================================================================
   // 12B. KÊ LẠI ĐƠN CŨ 1 CHẠM CHO BỆNH NHÂN MẠN TÍNH (CÙNG HÀNG VỚI CHÉP ĐƠN)
@@ -5092,20 +5803,39 @@
     scheduleOrderCache();
   }
 
-  chrome.storage.local
-    .get(STORAGE_KEYS.auth)
-    .then((d) => {
-      orderBtnLoggedIn = Boolean(d[STORAGE_KEYS.auth]?.uid);
-      scanOrderAutomation();
-    })
-    .catch(() => {});
+  function syncOrderAuthFromStorage() {
+    chrome.storage.local
+      .get([STORAGE_KEYS.auth, STORAGE_KEYS.uiPrefs])
+      .then((d) => {
+        applyOrderAuthState(d[STORAGE_KEYS.auth], d[STORAGE_KEYS.uiPrefs]);
+        scanOrderAutomation();
+      })
+      .catch(() => {});
+  }
+  syncOrderAuthFromStorage();
 
   const onOrderAuthChange = (changes, area) => {
-    if (area === 'local' && changes[STORAGE_KEYS.auth]) {
-      orderBtnLoggedIn = Boolean(changes[STORAGE_KEYS.auth].newValue?.uid);
-      scanOrderAutomation();
+    if (area !== 'local') return;
+    if (changes[STORAGE_KEYS.auth] || changes[STORAGE_KEYS.uiPrefs]) {
+      syncOrderAuthFromStorage();
     }
   };
+  const onOrderPopOutsideDown = (e) => {
+    if (!orderPopHost) return;
+    const path = e.composedPath ? e.composedPath() : [];
+    if (e.target === orderPopHost || path.includes(orderPopHost)) return;
+    if (e.target?.closest?.('[data-his-af-inline="order-pull-group"]')) return;
+    closeOrderPullMenu();
+  };
+  const onOrderPopEsc = (e) => {
+    if (e.key === 'Escape' && orderPopHost) closeOrderPullMenu();
+  };
+  document.addEventListener('pointerdown', onOrderPopOutsideDown, true);
+  document.addEventListener('keydown', onOrderPopEsc, true);
+  cleanupTasks.push(
+    () => document.removeEventListener('pointerdown', onOrderPopOutsideDown, true),
+    () => document.removeEventListener('keydown', onOrderPopEsc, true)
+  );
   const onOrderTextareaInput = (e) => {
     if (e.target?.tagName === 'TEXTAREA') scheduleOrderCache();
   };
@@ -5157,18 +5887,19 @@
       try { fn(); } catch {}
     });
     cleanupTasks.length = 0;
+    closeOrderPullMenu();
     floatHost?.remove();
     floatHost = null;
     floatShadow = null;
 	document
       .querySelectorAll(
-        '[data-his-af-inline="rx-action-bar"], [data-his-af-inline="rx-action-bar-standalone"], [data-his-af-inline="copy-prev-rx"], [data-his-af-inline="repeat-prev-rx"]'
+        '[data-his-af-inline="order-pull"], [data-his-af-inline="order-pull-group"], [data-his-af-inline="rx-action-bar"], [data-his-af-inline="rx-action-bar-standalone"], [data-his-af-inline="copy-prev-rx"], [data-his-af-inline="repeat-prev-rx"]'
       )
       .forEach((n) => n.remove());
   }
 
   window.__HIS_AUTOFILL__ = {
-    version: 34,
+    version: 36,
     destroy,
     autoDetectHisFields,
     showToast,

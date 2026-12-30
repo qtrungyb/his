@@ -1881,6 +1881,35 @@
     }
     .fc-row:hover { background: var(--surface-hover); }
     .fc-row input[type="checkbox"] { accent-color: var(--accent); width: 14px; height: 14px; flex-shrink: 0; cursor: pointer; }
+    /* Tích chọn 4 khối Lâm sàng + CLS khi lấy từ Y lệnh */
+    .order-blocks-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      margin-top: 7px;
+    }
+    .ob-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 4px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--muted);
+      background: var(--surface-2);
+      border: 1px solid var(--border-strong);
+      transition: background 0.13s, color 0.13s, border-color 0.13s;
+    }
+    .ob-chip:hover { color: var(--text); }
+    .ob-chip.active {
+      background: var(--accent-soft);
+      color: var(--accent);
+      border-color: var(--accent-ring);
+      font-weight: 600;
+    }
+    .ob-chip .ob-tick { display: none; }
+    .ob-chip.active .ob-tick { display: inline-flex; }
   </style>
 </head>
 <body>
@@ -2529,6 +2558,20 @@
           </div>
         </div>
 
+        <div class="set-row admin-only" style="flex-direction:column; align-items:stretch; gap:0;">
+          <div class="set-row-info">
+            <div class="set-row-label">Lấy từ Y lệnh (Xử trí ra khoa)</div>
+            <div class="set-row-desc">Chọn các khối tự động đổ · bấm ▾ cạnh nút trên HIS để chọn từng dòng</div>
+          </div>
+          <div class="order-blocks-row" id="orderBlocksSwitch">
+            <button type="button" class="ob-chip active" data-oblock="intro"><span class="ob-tick">✓</span><span>Đoạn đầu</span></button>
+            <button type="button" class="ob-chip active" data-oblock="current"><span class="ob-tick">✓</span><span>Hiện tại</span></button>
+            <button type="button" class="ob-chip active" data-oblock="vitals"><span class="ob-tick">✓</span><span>HA, mạch</span></button>
+            <button type="button" class="ob-chip active" data-oblock="exam"><span class="ob-tick">✓</span><span>Khám cơ quan</span></button>
+            <button type="button" class="ob-chip active" data-oblock="cls"><span class="ob-tick">✓</span><span>KQ CLS</span></button>
+          </div>
+        </div>
+
         <div class="set-row">
           <div class="set-row-info">
             <div class="set-row-label">Tốc độ điền HIS</div>
@@ -2823,7 +2866,7 @@
 
   <!-- MODAL TẠO / SỬA TÀI KHOẢN (ADMIN) -->
   <div id="userModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
-    <div class="modal-card wide">
+    <div class="modal-card wide" style="max-height:calc(100vh - 32px); overflow-y:auto;">
       <div id="userModalTitle" class="modal-title">Tạo tài khoản mới</div>
       <div class="input-group">
         <label class="input-label" for="umUsername">Tên đăng nhập hoặc Email</label>
@@ -2858,6 +2901,21 @@
       <label class="toggle">
         <input type="checkbox" id="umActive" checked />
         <span>Đang hoạt động (bỏ tích để khóa tài khoản)</span>
+      </label>
+      <div class="input-group" style="padding-top:6px; border-top:1px solid var(--border);">
+        <label class="input-label">Phân quyền Lấy từ Y lệnh (Xử trí ra khoa)</label>
+        <div class="order-blocks-row" id="umOrderBlocksSwitch" style="margin-top:3px;">
+          <button type="button" class="ob-chip active" data-oblock="intro"><span class="ob-tick">✓</span><span>Đoạn đầu</span></button>
+          <button type="button" class="ob-chip active" data-oblock="current"><span class="ob-tick">✓</span><span>Hiện tại</span></button>
+          <button type="button" class="ob-chip active" data-oblock="vitals"><span class="ob-tick">✓</span><span>HA, mạch</span></button>
+          <button type="button" class="ob-chip active" data-oblock="exam"><span class="ob-tick">✓</span><span>Khám cơ quan</span></button>
+          <button type="button" class="ob-chip active" data-oblock="cls"><span class="ob-tick">✓</span><span>KQ CLS</span></button>
+        </div>
+        <div id="umOrderBlocksHint" class="set-row-desc" style="margin-top:3px;">Bỏ chọn tất cả để ẩn nút Lấy từ Y lệnh với tài khoản này</div>
+      </div>
+      <label class="toggle">
+        <input type="checkbox" id="umAllowOrderPicker" />
+        <span>Cho phép tự chọn dòng trên HIS (nút ▾)</span>
       </label>
       <div class="modal-actions">
         <button type="button" id="btnUserModalCancel" class="btn-ghost btn-sm">Hủy</button>

@@ -231,6 +231,7 @@ let uiPrefs = {
   floatAutoFade: true,
   fillMode: 'skip',
   overwriteIcdPhu: false,
+  orderBlocks: { intro: true, current: true, vitals: true, exam: true, cls: true },
   speedMode: 'normal'
 };
 let catalog = { drugs: [], icds: [], services: [] }; // + Dịch vụ
@@ -1386,6 +1387,10 @@ function applyUiPrefs() {
     b.classList.toggle('active', b.dataset.mode === uiPrefs.fillMode);
   });
   $('chkOverwriteIcdPhu').checked = Boolean(uiPrefs.overwriteIcdPhu);
+  const ob = getOrderBlocksPref();
+  $('orderBlocksSwitch')?.querySelectorAll('button[data-oblock]').forEach((b) => {
+    b.classList.toggle('active', Boolean(ob[b.dataset.oblock]));
+  });
   const sp = uiPrefs.speedMode || 'normal';
   $('speedSwitch')?.querySelectorAll('button').forEach((b) => {
     b.classList.toggle('active', b.dataset.speed === sp);
@@ -1528,13 +1533,13 @@ async function executeInAllFrames(action, payload = {}) {
   try {
     checkRes = await chrome.scripting.executeScript({
       target,
-      func: () => window.__HIS_AUTOFILL__?.version === 34
+      func: () => window.__HIS_AUTOFILL__?.version === 36
     });
   } catch {
     target = { tabId: tab.id, allFrames: false };
     checkRes = await chrome.scripting.executeScript({
       target,
-      func: () => window.__HIS_AUTOFILL__?.version === 34
+      func: () => window.__HIS_AUTOFILL__?.version === 36
     });
   }
 
@@ -3002,7 +3007,7 @@ function openComboPreview(combo) {
         <span>Cùng bệnh nhân</span>
       </div>
       <div class="pv-list">
-        <div>Đổ <strong>Dấu hiệu lâm sàng*</strong> (từ đầu đến trước mốc CLS) &amp; <strong>Kết quả xét nghiệm, CLS*</strong></div>
+        <div>Đổ theo cấu hình Y lệnh: <strong>${escapeHtml(formatOrderBlocksLabel())}</strong></div>
       </div>
     `;
     body.appendChild(sec);
@@ -6272,6 +6277,8 @@ function renderUsersList() {
     const sharedList = !isSelf ? userAssignmentsMap.get(u.uid) || [] : [];
     const sharedNames = sharedList.map((c) => c.name).join(', ');
     const sharedPreview = sharedList.slice(0, 2).map((c) => c.name).join(', ') + (sharedList.length > 2 ? '…' : '');
+    const uOrderBlocks = isSelf && isAdmin ? getOrderBlocksPref() : normalizeOrderBlocksLocal(u.orderBlocks);
+    const uOrderSummary = `${formatOrderBlocksLabel(uOrderBlocks)}${isAdmin || u.allowOrderPicker ? ' · +▾' : ''}`;
 
     const row = document.createElement('div');
     row.className = 'user-row';
@@ -6284,6 +6291,7 @@ function renderUsersList() {
           ${isLocked ? '<span class="role-badge locked">Đã khóa</span>' : ''}
         </div>
         <div class="user-meta">${escapeHtml(subId)} · ${permLabel}</div>
+        <div class="user-meta" style="margin-top:1px;" title="Phân quyền Lấy từ Y lệnh: ${escapeAttr(uOrderSummary)}">Y lệnh: ${escapeHtml(uOrderSummary)}</div>
         ${
           sharedList.length
             ? `<div class="user-assigned" title="Đã cấp: ${escapeAttr(sharedNames)}">Đã cấp ${sharedList.length} mẫu: ${escapeHtml(sharedPreview)}</div>`
@@ -6351,6 +6359,16 @@ function openUserModal(user = null) {
   $('umCanEdit').disabled = $('umRole').value === 'admin';
   $('umActive').checked = user ? user.active !== false : true;
   $('umActive').disabled = Boolean(user && user.uid === currentUser?.uid);
+  const initOrderBlocks =
+    user && user.uid === currentUser?.uid && currentUser?.role === 'admin'
+      ? getOrderBlocksPref()
+      : normalizeOrderBlocksLocal(user?.orderBlocks);
+  setUmOrderBlocksUI(initOrderBlocks);
+  if ($('umAllowOrderPicker')) {
+    const isAdminRole = $('umRole').value === 'admin';
+    $('umAllowOrderPicker').checked = isAdminRole ? true : Boolean(user?.allowOrderPicker);
+    $('umAllowOrderPicker').disabled = isAdminRole;
+  }
   resetPasswordInputs();
   $('userModal').classList.remove('hidden');
   (user ? $('umDisplayName') : $('umUsername')).focus();
@@ -6364,6 +6382,8 @@ async function handleUserModalSave() {
   const role = $('umRole').value === 'admin' ? 'admin' : 'user';
   const canEdit = role === 'admin' ? true : $('umCanEdit').checked;
   const active = $('umActive').checked;
+  const orderBlocks = readUmOrderBlocksUI();
+  const allowOrderPicker = role === 'admin' ? true : Boolean($('umAllowOrderPicker')?.checked);
 
   const btn = $('btnUserModalSave');
   btn.disabled = true;
@@ -6373,17 +6393,26 @@ async function handleUserModalSave() {
       const existing = cachedUsers.find((u) => u.uid === editingUserUid);
       if (!existing) throw new Error('Không tìm thấy hồ sơ tài khoản.');
 
-      await window.HisFirebaseSync.saveUserProfile(
+      const savedProfile = await window.HisFirebaseSync.saveUserProfile(
         {
           ...existing,
           displayName: displayName || existing.displayName || existing.username,
           group,
           role,
           canEdit,
+          orderBlocks,
+          allowOrderPicker,
           active
         },
         syncCfg
       );
+      if (editingUserUid === currentUser?.uid) {
+        currentUser = await window.HisFirebaseSync.saveAuthSession(savedProfile);
+        if (currentUser.role === 'admin' && Object.values(orderBlocks).some(Boolean)) {
+          uiPrefs.orderBlocks = orderBlocks;
+          await saveUiPrefs();
+        }
+      }
       $('userModal').classList.add('hidden');
       await refreshUsersList();
       setStatus(`Đã cập nhật quyền cho ${displayName || existing.username}.`, 'ok');
@@ -6403,6 +6432,8 @@ async function handleUserModalSave() {
           group,
           role,
           canEdit,
+          orderBlocks,
+          allowOrderPicker,
           active,
           workspace: shortName
         },
@@ -7260,6 +7291,16 @@ $('umRole').addEventListener('change', () => {
   const isAdminRole = $('umRole').value === 'admin';
   if (isAdminRole) $('umCanEdit').checked = true;
   $('umCanEdit').disabled = isAdminRole;
+  if ($('umAllowOrderPicker')) {
+    if (isAdminRole) $('umAllowOrderPicker').checked = true;
+    $('umAllowOrderPicker').disabled = isAdminRole;
+  }
+});
+$('umOrderBlocksSwitch')?.addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-oblock]');
+  if (!btn) return;
+  btn.classList.toggle('active');
+  syncUmOrderBlocksHint();
 });
 $('btnUserModalCancel').addEventListener('click', () => $('userModal').classList.add('hidden'));
 $('btnUserModalSave').addEventListener('click', handleUserModalSave);
@@ -7408,6 +7449,81 @@ $('btnStatusClose')?.addEventListener('click', hideStatusBar);
 // =========================================================================
 // TỐC ĐỘ THÍCH ỨNG, THƯ VIỆN MẪU CHUNG & TÌM/THAY THẾ HÀNG LOẠT
 // =========================================================================
+
+function normalizeOrderBlocksLocal(raw) {
+  const b = raw && typeof raw === 'object' ? raw : {};
+  return {
+    intro: b.intro !== false,
+    current: b.current !== false,
+    vitals: b.vitals !== false,
+    exam: b.exam !== false,
+    cls: b.cls !== false
+  };
+}
+
+function getOrderBlocksPref() {
+  const src = currentUser?.role === 'admin' ? uiPrefs.orderBlocks : currentUser?.orderBlocks;
+  return normalizeOrderBlocksLocal(src);
+}
+
+function formatOrderBlocksLabel(customBlocks = null) {
+  const b = customBlocks ? normalizeOrderBlocksLocal(customBlocks) : getOrderBlocksPref();
+  const clin = [];
+  if (b.intro) clin.push('Đoạn đầu');
+  if (b.current) clin.push('Hiện tại');
+  if (b.vitals) clin.push('HA, mạch');
+  if (b.exam) clin.push('Khám cơ quan');
+  const parts = [];
+  if (clin.length === 4) parts.push('Đủ Lâm sàng');
+  else if (clin.length) parts.push(clin.join(' + '));
+  if (b.cls) parts.push('KQ CLS');
+  return parts.join(' · ') || 'Đã tắt';
+}
+
+function readUmOrderBlocksUI() {
+  const out = { intro: false, current: false, vitals: false, exam: false, cls: false };
+  $('umOrderBlocksSwitch')?.querySelectorAll('button[data-oblock]').forEach((b) => {
+    out[b.dataset.oblock] = b.classList.contains('active');
+  });
+  return out;
+}
+
+function syncUmOrderBlocksHint() {
+  const hint = $('umOrderBlocksHint');
+  if (!hint) return;
+  const cur = readUmOrderBlocksUI();
+  const any = Object.values(cur).some(Boolean);
+  hint.textContent = any
+    ? `Tự đổ: ${formatOrderBlocksLabel(cur)} (bỏ hết để tắt nút)`
+    : 'Đang tắt nút Lấy từ Y lệnh với tài khoản này';
+}
+
+function setUmOrderBlocksUI(blocks) {
+  const b = normalizeOrderBlocksLocal(blocks);
+  $('umOrderBlocksSwitch')?.querySelectorAll('button[data-oblock]').forEach((btn) => {
+    btn.classList.toggle('active', Boolean(b[btn.dataset.oblock]));
+  });
+  syncUmOrderBlocksHint();
+}
+
+$('orderBlocksSwitch')?.addEventListener('click', async (e) => {
+  if (currentUser?.role !== 'admin') return;
+  const btn = e.target.closest('button[data-oblock]');
+  if (!btn) return;
+  const key = btn.dataset.oblock;
+  const next = getOrderBlocksPref();
+  next[key] = !next[key];
+  if (!Object.values(next).some(Boolean)) {
+    return setStatus('Cần giữ lại ít nhất 1 khối khi lấy từ Y lệnh.', 'warn');
+  }
+  uiPrefs.orderBlocks = next;
+  await saveUiPrefs();
+  if (currentUser?.uid) {
+    currentUser = await window.HisFirebaseSync.saveAuthSession({ ...currentUser, orderBlocks: next });
+  }
+  setStatus(`Lấy Y lệnh: ${formatOrderBlocksLabel()}.`, 'ok');
+});
+
 
 $('speedSwitch')?.addEventListener('click', async (e) => {
   const btn = e.target.closest('button[data-speed]');

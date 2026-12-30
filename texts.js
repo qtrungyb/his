@@ -30,7 +30,19 @@
   //    Cú pháp: "Câu gốc": "Câu mới",
   // -----------------------------------------------------------------------
   const EXACT = {
-
+	"Tính năng chọn dòng từ Y lệnh chỉ dành cho Quản trị viên hoặc tài khoản được cấp quyền.": "",
+    "Tài khoản chưa được Quản trị viên cấp quyền sử dụng Lấy từ Y lệnh.": "",
+    "Bỏ chọn tất cả để ẩn nút Lấy từ Y lệnh với tài khoản này": "",
+    "Đang tắt nút Lấy từ Y lệnh với tài khoản này": "",
+	"Chọn các khối tự động đổ · bấm ▾ cạnh nút trên HIS để chọn từng dòng": "",
+    "Cần giữ lại ít nhất 1 khối khi lấy từ Y lệnh.": "",
+    "Không có nội dung phù hợp với các khối đã chọn trong Y lệnh.": "",
+    "Chọn nhanh đoạn hoặc chạm chọn trực tiếp dòng dừng trong Y lệnh": "",
+	"Lấy Y lệnh: chỉ lấy Lâm sàng từ đầu đến hết HA, mạch.": "",
+    "Lấy Y lệnh: lấy đủ Lâm sàng đến trước mốc CLS.": "",
+    "Chọn Đến HA, mạch để bỏ phần khám cơ quan bên dưới": "",
+    "Đang bật: chỉ lấy Dấu hiệu lâm sàng từ đầu đến hết HA, mạch (bấm để lấy đủ)": "",
+    "Đang lấy đủ đến trước mốc CLS (bấm để chỉ lấy từ đầu đến hết HA, mạch)": "",
     // --- THÔNG BÁO & TRẠNG THÁI (186 mục) ---
     "Bấm trực tiếp vào ô trên HIS...": "",
     "Đang ghi: 0 mục · 0 thuốc": "",
@@ -477,7 +489,10 @@
   //    Ví dụ: 'Đã lưu kịch bản "{1}".': 'Đã lưu mẫu "{1}" thành công.',
   // -----------------------------------------------------------------------
   const PATTERNS = {
-
+	"Lấy từ Y lệnh ({1})": "",
+    "Tự đổ: {1} (bỏ hết để tắt nút)": "",
+	"Lấy Y lệnh: {1}.": "",
+    "Lấy từ Y lệnh ({1}) · Chuột phải hoặc bấm ▾ để chọn dòng": "",
     // --- THÔNG BÁO & TRẠNG THÁI (122 mục) ---
     "Đã áp dụng bản chuẩn ({1})": "",
     "Đang dùng kết nối ổn định ({1})": "",
