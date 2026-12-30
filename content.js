@@ -1,5 +1,5 @@
 (() => {
-  if (window.__HIS_AUTOFILL__?.version === 33) return;
+  if (window.__HIS_AUTOFILL__?.version === 34) return;
   try { window.__HIS_AUTOFILL__?.destroy?.(); } catch {}
   try { window.__HIS_AUTOFILL__?.stopPicker?.(); } catch {}
   document.querySelectorAll('#__his_autofill_float_host__').forEach((n) => n.remove());
@@ -18,6 +18,7 @@
 
   const STORAGE_KEYS = {
     combos: 'his_autofill_combos_v1',
+    icdTemplates: 'his_autofill_icd_templates_v1',
     uiPrefs: 'his_autofill_ui_prefs_v1',
     icdMap: 'his_autofill_icd_map_v1',
 	svcMap: 'his_autofill_svc_map_v1',
@@ -27,6 +28,7 @@
   };
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const T = (s) => (window.HisTexts ? window.HisTexts.resolve(s) : s);
   const SPEED_PROFILES = {
     fast:   { scale: 0.65, settle: 45,  poll: 60,  openWait: 180, searchWait: 80,  ddTimeout: 3200, minEmpty: 220, clearTimeout: 2800 },
     normal: { scale: 1.0,  settle: 90,  poll: 80,  openWait: 260, searchWait: 120, ddTimeout: 4200, minEmpty: 320, clearTimeout: 3500 },
@@ -113,7 +115,7 @@
     old?.remove();
     const toast = document.createElement('div');
     toast.id = '__his_autofill_toast__';
-    toast.textContent = msg;
+    toast.textContent = T(msg);
     Object.assign(toast.style, {
       position: 'fixed',
       bottom: '18px',
@@ -145,7 +147,7 @@
     if (badgeText) {
       const rect = el.getBoundingClientRect();
       badge = document.createElement('div');
-      badge.textContent = badgeText;
+      badge.textContent = T(badgeText);
       Object.assign(badge.style, {
         position: 'fixed',
         top: `${Math.max(4, rect.top - 24)}px`,
@@ -2495,7 +2497,7 @@
   }
 
   // =========================================================================
-  // 8. NÚT TRÒN NỔI HOVER BUNG DANH SÁCH DỌC (SHADOW DOM — CHỈ TOP FRAME)
+  // 8. NÚT TRÒN NỔI THÔNG MINH (CHỌN KHÔNG GIỚI HẠN, TÌM NHANH, NÉP MÉP)
   // =========================================================================
 
   let floatHost = null;
@@ -2505,11 +2507,25 @@
   let floatOpen = false;
   let floatDragging = false;
   let floatHoverTimer = null;
+  let floatIdleTimer = null;
+  let floatIdle = false;
+  let floatTempHidden = false;
+  let floatSearchQuery = '';
   let floatPos = null;
   const LOCAL_THEME_KEY = 'his_af_local_theme';
   const FLOAT_POS_KEY = '__his_af_float_fab_pos__';
   const floatDarkMq = window.matchMedia('(prefers-color-scheme: dark)');
-  let floatState = { enabled: false, combos: [], theme: 'auto' };
+  let floatState = {
+    enabled: false,
+    combos: [],
+    icdMapById: {},
+    source: 'pinned',
+    selectedIds: [],
+    openMode: 'hover',
+    layout: 'list',
+    autoFade: true,
+    theme: 'auto'
+  };
 
   function isFloatDark() {
     if (floatState.theme === 'dark') return true;
@@ -2524,11 +2540,45 @@
     }
   }
 
-  function scheduleFloatHoverClose(delayMs = 220) {
+  function scheduleFloatHoverClose(delayMs = 240) {
     cancelFloatHoverClose();
     floatHoverTimer = setTimeout(() => {
       floatHoverTimer = null;
+      const searchEl = floatShadow?.getElementById('fSearch');
+      if (searchEl && floatShadow.activeElement === searchEl) return;
       setFloatMenuOpen(false);
+    }, delayMs);
+  }
+
+  function cancelFloatIdle() {
+    if (floatIdleTimer) {
+      clearTimeout(floatIdleTimer);
+      floatIdleTimer = null;
+    }
+    if (floatIdle) {
+      floatIdle = false;
+      floatShadow?.getElementById('fWrap')?.classList.remove('is-idle');
+    }
+  }
+
+  function scheduleFloatIdle(delayMs = 3800) {
+    if (floatIdleTimer) {
+      clearTimeout(floatIdleTimer);
+      floatIdleTimer = null;
+    }
+    if (!floatState.autoFade || floatOpen || floatRunning || floatDragging) {
+      if (floatIdle) {
+        floatIdle = false;
+        floatShadow?.getElementById('fWrap')?.classList.remove('is-idle');
+      }
+      return;
+    }
+    floatIdleTimer = setTimeout(() => {
+      floatIdleTimer = null;
+      if (floatState.autoFade && !floatOpen && !floatRunning && !floatDragging) {
+        floatIdle = true;
+        floatShadow?.getElementById('fWrap')?.classList.add('is-idle');
+      }
     }, delayMs);
   }
 
@@ -2556,7 +2606,7 @@
         return floatPos;
       }
     } catch {}
-    floatPos = { side: 'right', offsetX: 14, top: defTop };
+    floatPos = { side: 'right', offsetX: 12, top: defTop };
     return floatPos;
   }
 
@@ -2583,12 +2633,14 @@
     const wrap = floatShadow.querySelector('.wrap');
     if (!wrap) return;
     const rect = floatHost.getBoundingClientRect();
+    const pos = loadFloatPos();
     const alignRight = rect.left + rect.width / 2 > window.innerWidth / 2;
     const openUp = rect.top + rect.height / 2 > window.innerHeight * 0.56;
     wrap.classList.toggle('dock-r', alignRight);
     wrap.classList.toggle('dock-l', !alignRight);
     wrap.classList.toggle('open-up', openUp);
     wrap.classList.toggle('open-dn', !openUp);
+    wrap.classList.toggle('at-edge', pos.offsetX <= 22);
   }
 
   function setFloatMenuOpen(nextOpen) {
@@ -2597,16 +2649,80 @@
     if (!floatShadow) return;
     const wrap = floatShadow.querySelector('.wrap');
     const fab = floatShadow.getElementById('fFab');
-    if (target) updateFloatMenuDirection();
+    if (target) {
+      cancelFloatIdle();
+      updateFloatMenuDirection();
+    } else {
+      scheduleFloatIdle(3500);
+    }
     wrap?.classList.toggle('is-open', target);
     fab?.classList.toggle('is-open', target);
+  }
+
+  function getFloatingDisplayCombos() {
+    const allSorted = [...floatState.combos].sort(
+      (a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned))
+    );
+    const hotkeyMap = new Map();
+    allSorted.slice(0, 5).forEach((c, idx) => hotkeyMap.set(c.id, idx + 1));
+
+    let items = [];
+    if (floatState.source === 'selected') {
+      const byId = new Map(floatState.combos.map((c) => [c.id, c]));
+      items = (floatState.selectedIds || []).map((id) => byId.get(id)).filter(Boolean);
+    } else if (floatState.source === 'all') {
+      items = allSorted;
+    } else {
+      const pinned = allSorted.filter((c) => c.pinned);
+      items = pinned.length ? pinned : allSorted;
+    }
+
+    return { items, hotkeyMap };
+  }
+
+  function buildFloatItemsHtml(items, hotkeyMap, query = '') {
+    const q = normViText(query);
+    const tokens = q ? q.split(' ').filter(Boolean) : [];
+    const filtered = tokens.length
+      ? items.filter((c) => {
+          const icd = floatState.icdMapById[c.icdId] || '';
+          const hay = normViText(`${c.name} ${icd}`);
+          return tokens.every((t) => hay.includes(t));
+        })
+      : items;
+
+    if (!filtered.length) {
+      if (tokens.length) return `<div class="empty">Không thấy kịch bản khớp "${escapeHtml(query)}"</div>`;
+      if (floatState.source === 'selected') {
+        return '<div class="empty">Chưa chọn kịch bản cho Thanh nổi — mở Cài đặt → Chung để chọn</div>';
+      }
+      return '<div class="empty">Chưa có kịch bản — mở Side Panel để tạo</div>';
+    }
+
+    return filtered
+      .map((c, idx) => {
+        const slot = hotkeyMap.get(c.id);
+        const icd = floatState.icdMapById[c.icdId] || '';
+        const keyBadge = slot
+          ? `<span class="k is-hk">A${slot}</span>`
+          : `<span class="k is-num">${idx + 1}</span>`;
+        const tip = `${c.name}${icd ? ` (${icd})` : ''}${slot ? ` · Alt+${slot}` : ''}`;
+        return `
+          <button type="button" class="item" data-id="${escapeHtml(c.id)}" title="${escapeHtml(tip)}">
+            ${keyBadge}
+            <span class="name">${escapeHtml(c.name)}</span>
+            ${icd ? `<span class="icd">${escapeHtml(icd)}</span>` : ''}
+          </button>`;
+      })
+      .join('');
   }
 
   function renderFloatingBar() {
     if (window !== window.top) return;
 
-    if (!floatState.enabled) {
+    if (!floatState.enabled || floatTempHidden) {
       cancelFloatHoverClose();
+      cancelFloatIdle();
       floatOpen = false;
       document.querySelectorAll('#__his_autofill_float_host__').forEach((n) => n.remove());
       floatHost = null;
@@ -2636,28 +2752,28 @@
     }
 
     const hostRect = floatHost.getBoundingClientRect();
+    const pos = loadFloatPos();
     const alignRight = hostRect.left + hostRect.width / 2 > window.innerWidth / 2;
     const openUp = hostRect.top + hostRect.height / 2 > window.innerHeight * 0.56;
 
-    const topCombos = [...floatState.combos]
-      .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)))
-      .slice(0, 5);
+    const { items: displayCombos, hotkeyMap } = getFloatingDisplayCombos();
+    const showSearch = displayCombos.length > 5;
+    if (!showSearch) floatSearchQuery = '';
+    const isGrid = floatState.layout === 'grid';
 
-    const listHtml = topCombos.length
-      ? topCombos
-          .map(
-            (c, idx) => `
-          <button type="button" class="item" data-id="${escapeHtml(c.id)}" title="${escapeHtml(c.name)} (Alt+${idx + 1})">
-            <span class="k">A${idx + 1}</span>
-            <span class="name">${escapeHtml(c.name)}</span>
-          </button>`
-          )
-          .join('')
-      : `<div class="empty">Chưa có kịch bản — mở Side Panel để tạo</div>`;
+    const listHtml = buildFloatItemsHtml(displayCombos, hotkeyMap, floatSearchQuery);
 
     const darkClass = isFloatDark() ? ' dark' : '';
     const openClass = floatOpen && !floatRunning ? ' is-open' : '';
-    const posClass = `${alignRight ? ' dock-r' : ' dock-l'}${openUp ? ' open-up' : ' open-dn'}`;
+    const idleClass = floatIdle && floatState.autoFade && !floatOpen && !floatRunning ? ' is-idle' : '';
+    const edgeClass = pos.offsetX <= 22 ? ' at-edge' : '';
+    const gridClass = isGrid ? ' is-grid' : '';
+    const posClass = `${alignRight ? ' dock-r' : ' dock-l'}${openUp ? ' open-up' : ' open-dn'}${edgeClass}`;
+    const fabHint = floatRunning
+      ? 'Đang chạy kịch bản...'
+      : floatState.openMode === 'click'
+      ? 'HIS Auto-Fill · Bấm để mở · Kéo để di chuyển · Chuột phải để tạm ẩn'
+      : 'HIS Auto-Fill · Di chuột để mở · Kéo để di chuyển · Chuột phải để tạm ẩn';
 
     floatShadow.innerHTML = `
       <style>
@@ -2670,11 +2786,13 @@
         .wrap {
           --bg: rgba(255, 255, 255, 0.97);
           --surface: #f8fafc;
+          --input-bg: #f1f5f9;
           --hover: rgba(37, 99, 235, 0.09);
           --hover-neutral: rgba(15, 23, 42, 0.06);
           --border: rgba(15, 23, 42, 0.12);
           --text: #0f172a;
           --muted: #64748b;
+          --faint: #94a3b8;
           --accent: #2563eb;
           --accent-hover: #1d4ed8;
           --accent-soft: rgba(37, 99, 235, 0.11);
@@ -2682,7 +2800,7 @@
           --danger: #dc2626;
           --shadow: 0 8px 24px rgba(15, 23, 42, 0.16), 0 2px 8px rgba(15, 23, 42, 0.08);
           --fab-shadow: 0 4px 14px rgba(37, 99, 235, 0.38), 0 2px 5px rgba(15, 23, 42, 0.16);
-		  		  
+
           position: relative;
           width: 40px;
           height: 40px;
@@ -2691,11 +2809,13 @@
         .wrap.dark {
           --bg: rgba(15, 23, 42, 0.96);
           --surface: #111827;
+          --input-bg: #1e293b;
           --hover: rgba(59, 130, 246, 0.18);
           --hover-neutral: rgba(255, 255, 255, 0.08);
           --border: rgba(255, 255, 255, 0.13);
           --text: #f1f5f9;
           --muted: #94a3b8;
+          --faint: #64748b;
           --accent: #3b82f6;
           --accent-hover: #60a5fa;
           --accent-soft: rgba(59, 130, 246, 0.2);
@@ -2705,9 +2825,10 @@
           --fab-shadow: 0 4px 16px rgba(37, 99, 235, 0.48), 0 2px 6px rgba(0, 0, 0, 0.42);
         }
 
-        /* Nút tròn nổi 38x38px */
+        /* Nút tròn nổi 38x38px + Tự làm mờ & nép mép khi nghỉ */
         .fab {
           all: unset;
+          position: relative;
           box-sizing: border-box;
           width: 38px;
           height: 38px;
@@ -2720,12 +2841,21 @@
           color: #ffffff;
           border: 2px solid rgba(255, 255, 255, 0.85);
           box-shadow: var(--fab-shadow);
-          transition: transform 0.12s ease, box-shadow 0.14s ease, filter 0.14s ease;
+          transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.22s ease, box-shadow 0.14s ease, filter 0.14s ease;
+        }
+        .fab::after {
+          content: '';
+          position: absolute;
+          inset: -8px;
+          border-radius: 50%;
         }
         .wrap.dark .fab { border-color: rgba(255, 255, 255, 0.28); }
-        .fab:hover { transform: scale(1.06); filter: brightness(1.06); }
-        .fab:active { cursor: grabbing; transform: scale(0.95); }
-        .fab.is-open { box-shadow: 0 0 0 4px var(--accent-ring), var(--fab-shadow); }
+        .wrap.is-idle .fab { opacity: 0.4; }
+        .wrap.is-idle.at-edge.dock-r .fab { transform: translateX(15px); }
+        .wrap.is-idle.at-edge.dock-l .fab { transform: translateX(-15px); }
+        .fab:hover { opacity: 1 !important; transform: scale(1.06) !important; filter: brightness(1.06); }
+        .fab:active { cursor: grabbing; transform: scale(0.95) !important; }
+        .fab.is-open { opacity: 1; box-shadow: 0 0 0 4px var(--accent-ring), var(--fab-shadow); }
 
         .spin-w {
           width: 16px;
@@ -2737,10 +2867,11 @@
         }
         @keyframes sp { to { transform: rotate(360deg); } }
 
-        /* Danh sách dọc bung mượt khi hover (không dựng lại DOM) */
+        /* Danh sách / Lưới bung mượt */
         .menu {
           position: absolute;
-          width: 248px;
+          width: 266px;
+          max-width: calc(100vw - 24px);
           background: var(--bg);
           color: var(--text);
           border: 1px solid var(--border);
@@ -2751,15 +2882,15 @@
           visibility: hidden;
           pointer-events: none;
           transform: scale(0.96);
-          transition: opacity 0.13s ease, transform 0.13s cubic-bezier(0.16, 1, 0.3, 1), visibility 0.13s ease;
+          transition: opacity 0.13s ease, transform 0.13s cubic-bezier(0.16, 1, 0.3, 1), visibility 0.13s ease, width 0.14s ease;
         }
+        .wrap.is-grid .menu { width: 392px; }
         .wrap.is-open .menu {
           opacity: 1;
           visibility: visible;
           pointer-events: auto;
           transform: scale(1);
         }
-        /* Cầu nối hover tàng hình giữa nút tròn và danh sách để không bị tắt giữa chừng */
         .menu::before {
           content: '';
           position: absolute;
@@ -2777,47 +2908,98 @@
         .dock-l.open-dn .menu { transform-origin: top left; }
         .dock-l.open-up .menu { transform-origin: bottom left; }
 
-        .menu-inner {
-          border-radius: 11px;
-          overflow: hidden;
-        }
+        .menu-inner { border-radius: 11px; overflow: hidden; }
 
         .menu-head {
           display: flex;
           align-items: center;
           justify-content: space-between;
-          gap: 8px;
-          padding: 7px 8px 7px 10px;
+          gap: 6px;
+          padding: 6px 6px 6px 10px;
           border-bottom: 1px solid var(--border);
           font-size: 11.5px;
           font-weight: 650;
           color: var(--muted);
-          letter-spacing: 0.01em;
         }
-        .menu-head-l { display: inline-flex; align-items: center; gap: 5px; color: var(--text); }
+        .menu-head-l { display: inline-flex; align-items: center; gap: 5px; color: var(--text); min-width: 0; }
         .menu-head-ico { color: var(--accent); display: inline-flex; }
-        
+        .cnt-pill {
+          font-size: 10px;
+          font-weight: 600;
+          padding: 0 5px;
+          height: 16px;
+          border-radius: 999px;
+          background: var(--accent-soft);
+          color: var(--accent);
+          display: inline-flex;
+          align-items: center;
+        }
+        .head-acts { display: inline-flex; align-items: center; gap: 2px; flex-shrink: 0; }
+        .hbtn {
+          all: unset;
+          width: 24px;
+          height: 24px;
+          border-radius: 6px;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          cursor: pointer;
+          color: var(--muted);
+          transition: background 0.12s, color 0.12s;
+        }
+        .hbtn:hover { background: var(--hover-neutral); color: var(--text); }
+        .hbtn.active { background: var(--accent-soft); color: var(--accent); }
+
+        .search-bar {
+          padding: 5px 6px 4px;
+          border-bottom: 1px solid var(--border);
+        }
+        .search-inp {
+          all: unset;
+          box-sizing: border-box;
+          width: 100%;
+          height: 27px;
+          padding: 0 9px;
+          border-radius: 7px;
+          background: var(--input-bg);
+          color: var(--text);
+          font-size: 12px;
+          border: 1px solid transparent;
+          transition: border-color 0.12s, background 0.12s;
+        }
+        .search-inp::placeholder { color: var(--faint); }
+        .search-inp:focus { background: var(--bg); border-color: var(--accent); }
+
         .list {
           padding: 5px;
           display: flex;
           flex-direction: column;
           gap: 2px;
-          max-height: 290px;
+          max-height: min(350px, calc(100vh - 120px));
           overflow-y: auto;
         }
+        .wrap.is-grid .list {
+          display: grid;
+          grid-template-columns: 1fr 1fr;
+          gap: 4px;
+        }
+        .list::-webkit-scrollbar { width: 4px; }
+        .list::-webkit-scrollbar-thumb { background: var(--border); border-radius: 999px; }
+
         .item {
           all: unset;
           box-sizing: border-box;
           width: 100%;
+          min-width: 0;
           cursor: pointer;
           display: flex;
-          align-items: flex-start;
-          gap: 8px;
-          padding: 7px 8px;
-          border-radius: 8px;
-          font-size: 12.5px;
+          align-items: center;
+          gap: 7px;
+          padding: 6px 7px;
+          border-radius: 7px;
+          font-size: 12px;
           font-weight: 500;
-          line-height: 1.35;
+          line-height: 1.3;
           color: var(--text);
           border: 1px solid transparent;
           transition: background 0.12s, border-color 0.12s, color 0.12s, transform 0.08s;
@@ -2833,36 +3015,51 @@
           font-size: 10px;
           font-weight: 700;
           min-width: 22px;
-          height: 19px;
-          margin-top: 1px;
+          height: 18px;
           border-radius: 5px;
           display: inline-flex;
           align-items: center;
           justify-content: center;
+          flex-shrink: 0;
+        }
+        .k.is-hk {
           background: var(--accent-soft);
           color: var(--accent);
           border: 1px solid var(--accent-ring);
-          flex-shrink: 0;
+        }
+        .k.is-num {
+          background: var(--hover-neutral);
+          color: var(--muted);
+          font-weight: 600;
         }
         .item:hover .k { background: var(--accent); color: #fff; border-color: transparent; }
         .name {
           flex: 1;
           min-width: 0;
-          display: -webkit-box;
-          -webkit-line-clamp: 2;
-          -webkit-box-orient: vertical;
+          white-space: nowrap;
           overflow: hidden;
-          word-break: break-word;
+          text-overflow: ellipsis;
         }
+        .icd {
+          font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+          font-size: 9.5px;
+          font-weight: 600;
+          color: var(--muted);
+          background: var(--hover-neutral);
+          padding: 1px 4px;
+          border-radius: 4px;
+          flex-shrink: 0;
+        }
+        .wrap.is-grid .icd { display: none; }
         .empty {
-          font-size: 12px;
+          grid-column: 1 / -1;
+          font-size: 11.5px;
           color: var(--muted);
           text-align: center;
           padding: 14px 10px;
           line-height: 1.45;
         }
 
-        
         /* Thanh trạng thái gọn khi đang chạy kịch bản */
         .run-pill {
           position: absolute;
@@ -2901,8 +3098,8 @@
         .stop:hover { opacity: 0.9; }
       </style>
 
-      <div class="wrap${darkClass}${posClass}${openClass}" id="fWrap">
-        <button type="button" class="fab${openClass}" id="fFab" title="${floatRunning ? 'Đang chạy kịch bản...' : 'HIS Auto-Fill · Di chuột để mở nhanh · Kéo để di chuyển'}">
+      <div class="wrap${darkClass}${posClass}${openClass}${idleClass}${gridClass}" id="fWrap">
+        <button type="button" class="fab${openClass}" id="fFab" title="${escapeHtml(fabHint)}">
           ${
             floatRunning
               ? '<span class="spin-w"></span>'
@@ -2922,41 +3119,128 @@
                      <span class="menu-head-l">
                        <span class="menu-head-ico"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg></span>
                        <span>Chạy nhanh</span>
+                       <span class="cnt-pill" id="fCount">${displayCombos.length}</span>
                      </span>
-                     <span>Alt+1..5</span>
+                     <div class="head-acts">
+                       <button type="button" class="hbtn${isGrid ? ' active' : ''}" id="fToggleLayout" title="${isGrid ? 'Chuyển sang danh sách 1 cột' : 'Chuyển sang lưới 2 cột'}">
+                         ${
+                           isGrid
+                             ? '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><circle cx="4" cy="6" r="1" fill="currentColor"/><circle cx="4" cy="12" r="1" fill="currentColor"/><circle cx="4" cy="18" r="1" fill="currentColor"/></svg>'
+                             : '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>'
+                         }
+                       </button>
+                       <button type="button" class="hbtn" id="fTempHide" title="Tạm ẩn trên tab này tới khi F5">
+                         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><line x1="2" y1="2" x2="22" y2="22"/></svg>
+                       </button>
+                     </div>
                    </div>
-                   <div class="list">${listHtml}</div>
+                   ${
+                     showSearch
+                       ? `<div class="search-bar"><input type="text" class="search-inp" id="fSearch" placeholder="Tìm nhanh tên bệnh, mã ICD... (Enter chạy)" value="${escapeHtml(floatSearchQuery)}" /></div>`
+                       : ''
+                   }
+                   <div class="list" id="fList">${listHtml}</div>
                  </div>
                </div>`
         }
       </div>
     `;
+    window.HisTexts?.applyDom(floatShadow);
 
     const wrap = floatShadow.getElementById('fWrap');
     const fab = floatShadow.getElementById('fFab');
     const menu = floatShadow.getElementById('fMenu');
+    const listEl = floatShadow.getElementById('fList');
+    const searchEl = floatShadow.getElementById('fSearch');
 
-    // Hover vào nút tròn -> mở ngay lập tức; rời chuột khỏi cả nút & danh sách -> tự đóng sau 220ms
+    const bindFloatItemClicks = () => {
+      listEl?.querySelectorAll('.item').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          cancelFloatHoverClose();
+          setFloatMenuOpen(false);
+          chrome.runtime.sendMessage({ type: 'HIS_RUN_COMBO', comboId: btn.dataset.id });
+        });
+      });
+    };
+    bindFloatItemClicks();
+
+    const triggerTempHide = () => {
+      floatTempHidden = true;
+      renderFloatingBar();
+      showToast('Đã tạm ẩn Thanh nổi trên tab này (F5 để hiện lại).', '#475569');
+    };
+
+    // Kiểu mở: Di chuột hoặc Bấm mới mở
     fab?.addEventListener('mouseenter', () => {
+      cancelFloatIdle();
       if (floatRunning || floatDragging) return;
-      cancelFloatHoverClose();
-      setFloatMenuOpen(true);
+      if (floatState.openMode === 'hover') {
+        cancelFloatHoverClose();
+        setFloatMenuOpen(true);
+      }
     });
+    fab?.addEventListener('mouseleave', () => {
+      if (!floatOpen && !floatDragging) scheduleFloatIdle(3500);
+    });
+    fab?.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      triggerTempHide();
+    });
+
     menu?.addEventListener('mouseenter', () => {
       cancelFloatHoverClose();
+      cancelFloatIdle();
     });
     wrap?.addEventListener('mouseleave', () => {
-      if (floatOpen && !floatDragging) scheduleFloatHoverClose(220);
+      if (floatState.openMode === 'hover' && floatOpen && !floatDragging) {
+        scheduleFloatHoverClose(240);
+      } else if (!floatOpen && !floatDragging) {
+        scheduleFloatIdle(3500);
+      }
     });
 
-    // Bấm chọn kịch bản -> tự đóng & chạy ngay
-    floatShadow.querySelectorAll('.item').forEach((btn) => {
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        cancelFloatHoverClose();
+    // Tìm nhanh trực tiếp ngay trong menu nổi (không dựng lại Shadow DOM)
+    searchEl?.addEventListener('input', () => {
+      floatSearchQuery = searchEl.value;
+      if (listEl) {
+        listEl.innerHTML = buildFloatItemsHtml(displayCombos, hotkeyMap, floatSearchQuery);
+        window.HisTexts?.applyDom(listEl);
+        bindFloatItemClicks();
+      }
+    });
+    searchEl?.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter') {
+        const first = listEl?.querySelector('.item');
+        if (first) {
+          e.preventDefault();
+          first.click();
+        }
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
         setFloatMenuOpen(false);
-        chrome.runtime.sendMessage({ type: 'HIS_RUN_COMBO', comboId: btn.dataset.id });
-      });
+      }
+    });
+
+    // Đổi nhanh bố cục 1 cột / 2 cột ngay trên menu nổi
+    floatShadow.getElementById('fToggleLayout')?.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const nextLayout = floatState.layout === 'grid' ? 'list' : 'grid';
+      floatState.layout = nextLayout;
+      renderFloatingBar();
+      try {
+        const cur = await chrome.storage.local.get(STORAGE_KEYS.uiPrefs);
+        const nextPrefs = { ...(cur[STORAGE_KEYS.uiPrefs] || {}), floatLayout: nextLayout };
+        await chrome.storage.local.set({ [STORAGE_KEYS.uiPrefs]: nextPrefs });
+      } catch {}
+    });
+
+    // Tạm ẩn 1 phiên tới khi F5
+    floatShadow.getElementById('fTempHide')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      triggerTempHide();
     });
 
     floatShadow.getElementById('fStop')?.addEventListener('click', (e) => {
@@ -2969,6 +3253,7 @@
       if (typeof e.button === 'number' && e.button !== 0) return;
       e.preventDefault();
       e.stopPropagation();
+      cancelFloatIdle();
 
       const startX = e.clientX;
       const startY = e.clientY;
@@ -3005,7 +3290,7 @@
               : Math.max(6, finalRect.left);
           floatPos = {
             side,
-            offsetX: Math.round(distEdge),
+            offsetX: distEdge <= 26 ? 10 : Math.round(distEdge),
             top: Math.max(6, Math.round(finalRect.top))
           };
           try {
@@ -3013,6 +3298,7 @@
           } catch {}
           applyFloatHostPosition();
           updateFloatMenuDirection();
+          scheduleFloatIdle(3500);
         } else if (!floatRunning) {
           cancelFloatHoverClose();
           setFloatMenuOpen(!floatOpen);
@@ -3022,6 +3308,8 @@
       window.addEventListener('pointermove', onMove);
       window.addEventListener('pointerup', onUp);
     });
+
+    if (!floatOpen && !floatRunning) scheduleFloatIdle(3800);
   }
 
   function setFloatingRunning(running, text = '') {
@@ -3029,9 +3317,10 @@
     floatRunText = text;
     if (floatRunning) {
       cancelFloatHoverClose();
+      cancelFloatIdle();
       floatOpen = false;
     }
-    if (floatState.enabled) renderFloatingBar();
+    if (floatState.enabled && !floatTempHidden) renderFloatingBar();
   }
 
   async function syncFloatingBarFromStorage() {
@@ -3040,12 +3329,26 @@
       const data = await chrome.storage.local.get([
         STORAGE_KEYS.auth,
         STORAGE_KEYS.combos,
+        STORAGE_KEYS.icdTemplates,
         STORAGE_KEYS.uiPrefs,
         LOCAL_THEME_KEY
       ]);
       const loggedIn = Boolean(data[STORAGE_KEYS.auth]?.uid);
+      const prefs = data[STORAGE_KEYS.uiPrefs] || {};
+      const icds = Array.isArray(data[STORAGE_KEYS.icdTemplates]) ? data[STORAGE_KEYS.icdTemplates] : [];
+      const icdMapById = {};
+      icds.forEach((x) => {
+        if (x?.id && x.benhChinh) icdMapById[x.id] = String(x.benhChinh).trim();
+      });
+
       floatState.combos = loggedIn && Array.isArray(data[STORAGE_KEYS.combos]) ? data[STORAGE_KEYS.combos] : [];
-      floatState.enabled = loggedIn && Boolean(data[STORAGE_KEYS.uiPrefs]?.floatingBar);
+      floatState.icdMapById = icdMapById;
+      floatState.enabled = loggedIn && Boolean(prefs.floatingBar);
+      floatState.source = ['pinned', 'selected', 'all'].includes(prefs.floatSource) ? prefs.floatSource : 'pinned';
+      floatState.selectedIds = Array.isArray(prefs.floatComboIds) ? prefs.floatComboIds : [];
+      floatState.openMode = prefs.floatOpenMode === 'click' ? 'click' : 'hover';
+      floatState.layout = prefs.floatLayout === 'grid' ? 'grid' : 'list';
+      floatState.autoFade = prefs.floatAutoFade !== false;
       floatState.theme = data[LOCAL_THEME_KEY] || 'auto';
       renderFloatingBar();
     } catch {}
@@ -3058,9 +3361,13 @@
     };
     const onFloatStorageChange = (changes, area) => {
       if (area !== 'local') return;
+      if (changes[STORAGE_KEYS.uiPrefs]?.newValue?.floatingBar && !changes[STORAGE_KEYS.uiPrefs]?.oldValue?.floatingBar) {
+        floatTempHidden = false;
+      }
       if (
         changes[STORAGE_KEYS.auth] ||
         changes[STORAGE_KEYS.combos] ||
+        changes[STORAGE_KEYS.icdTemplates] ||
         changes[STORAGE_KEYS.uiPrefs] ||
         changes[LOCAL_THEME_KEY]
       ) {
@@ -3081,7 +3388,7 @@
       }
     };
     const onFloatResize = () => {
-      if (floatState.enabled && floatHost) {
+      if (floatState.enabled && !floatTempHidden && floatHost) {
         applyFloatHostPosition();
         if (floatOpen) updateFloatMenuDirection();
       }
@@ -3095,6 +3402,7 @@
 
     cleanupTasks.push(
       () => cancelFloatHoverClose(),
+      () => cancelFloatIdle(),
       () => floatDarkMq.removeEventListener('change', onFloatDarkChange),
       () => chrome.storage.onChanged.removeListener(onFloatStorageChange),
       () => document.removeEventListener('pointerdown', onFloatOutsideDown, true),
@@ -3538,7 +3846,7 @@
       ].join(';');
 
       const tag = document.createElement('span');
-      tag.textContent = badgeText;
+      tag.textContent = T(badgeText);
       tag.style.cssText = [
         'position:absolute',
         'top:-19px',
@@ -4860,7 +5168,7 @@
   }
 
   window.__HIS_AUTOFILL__ = {
-    version: 33,
+    version: 34,
     destroy,
     autoDetectHisFields,
     showToast,

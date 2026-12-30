@@ -1,4 +1,5 @@
-importScripts('firebase-sync.js');
+importScripts('texts.js', 'firebase-sync.js');
+const T = (s) => (self.HisTexts ? self.HisTexts.resolve(s) : s);
 
 const STORAGE_KEYS = {
   combos: 'his_autofill_combos_v1',
@@ -111,7 +112,8 @@ chrome.runtime.onStartup.addListener(syncFromCloudInBackground);
 chrome.runtime.onInstalled.addListener(syncFromCloudInBackground);
 
 function broadcastComboState(payload) {
-  chrome.runtime.sendMessage({ type: 'HIS_COMBO_STATUS', ...payload }).catch(() => {});
+  const next = payload?.msg ? { ...payload, msg: T(payload.msg) } : payload;
+  chrome.runtime.sendMessage({ type: 'HIS_COMBO_STATUS', ...next }).catch(() => {});
 }
 
 async function ensureContentScript(tabId) {
@@ -120,20 +122,20 @@ async function ensureContentScript(tabId) {
   try {
     checkRes = await chrome.scripting.executeScript({
       target,
-      func: () => window.__HIS_AUTOFILL__?.version === 33
+      func: () => window.__HIS_AUTOFILL__?.version === 34
     });
   } catch {
     target = { tabId, allFrames: false };
     checkRes = await chrome.scripting.executeScript({
       target,
-      func: () => window.__HIS_AUTOFILL__?.version === 33
+      func: () => window.__HIS_AUTOFILL__?.version === 34
     });
   }
 
   if (!checkRes.length || checkRes.some((r) => !r.result)) {
     await chrome.scripting.executeScript({
       target,
-      files: ['content.js']
+      files: ['texts.js', 'content.js']
     });
   }
   return target;
@@ -154,7 +156,7 @@ async function showPageToast(tabId, msg, color = '#0f172a') {
     await chrome.scripting.executeScript({
       target: { tabId, frameIds: [0] },
       func: (m, c) => window.__HIS_AUTOFILL__?.showToast?.(m, c),
-      args: [msg, color]
+      args: [T(msg), color]
     });
   } catch {}
 }
@@ -164,7 +166,7 @@ async function notifyFloatingRunState(tabId, running, text = '') {
     await chrome.scripting.executeScript({
       target: { tabId, frameIds: [0] },
       func: (r, t) => window.__HIS_AUTOFILL__?.setFloatingRunning?.(r, t),
-      args: [running, text]
+      args: [running, T(text)]
     });
   } catch {}
 }

@@ -65,7 +65,8 @@
       TOO_MANY_ATTEMPTS_TRY_LATER: 'Thử sai quá nhiều lần. Vui lòng chờ ít phút.',
       API_KEY_INVALID: 'Firebase Web API Key không hợp lệ.'
     };
-    return table[key] || `Lỗi xác thực Firebase (${code || 'không rõ'})`;
+    const out = table[key] || `Lỗi xác thực Firebase (${code || 'không rõ'})`;
+    return self.HisTexts ? self.HisTexts.resolve(out) : out;
   }
 
   function withAuthQuery(url, idToken) {
@@ -144,10 +145,15 @@
       uiPrefs: {
         comboView: 'list',
         floatingBar: false,
+        floatSource: 'pinned',
+        floatOpenMode: 'hover',
+        floatLayout: 'list',
+        floatAutoFade: true,
         fillMode: 'skip',
         overwriteIcdPhu: false,
         speedMode: 'normal',
-        ...(raw.uiPrefs && typeof raw.uiPrefs === 'object' ? raw.uiPrefs : {})
+        ...(raw.uiPrefs && typeof raw.uiPrefs === 'object' ? raw.uiPrefs : {}),
+        floatComboIds: toArray(raw.uiPrefs?.floatComboIds)
       },
       catalog: {
         drugs: toArray(raw.catalog?.drugs),

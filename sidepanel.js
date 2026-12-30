@@ -224,6 +224,11 @@ let rxMap = {};
 let uiPrefs = {
   comboView: 'list',
   floatingBar: false,
+  floatSource: 'pinned',
+  floatComboIds: [],
+  floatOpenMode: 'hover',
+  floatLayout: 'list',
+  floatAutoFade: true,
   fillMode: 'skip',
   overwriteIcdPhu: false,
   speedMode: 'normal'
@@ -247,6 +252,7 @@ let capturedCaseDraft = null;
 let currentContext = { url: '', title: '' };
 
 const $ = (id) => document.getElementById(id);
+const T = (s) => (window.HisTexts ? window.HisTexts.resolve(s) : s);
 
 let statusHideDelay = 2600;
 let statusHovered = false;
@@ -270,6 +276,7 @@ function scheduleStatusHide(ms = statusHideDelay) {
 
 function setStatus(msg, state = 'ok', opts = {}) {
   if (!msg) return;
+  msg = T(msg);
   const bar = $('statusBar');
   const showUndo = Boolean(opts?.showUndo);
 
@@ -456,9 +463,9 @@ let confirmResolver = null;
 
 function askConfirm(title, message, okText = 'Xóa', okClass = 'btn-danger-solid') {
   closeAllPopovers();
-  $('confirmTitle').textContent = title;
-  $('confirmMsg').textContent = message;
-  $('btnConfirmOk').textContent = okText;
+  $('confirmTitle').textContent = T(title);
+  $('confirmMsg').textContent = T(message);
+  $('btnConfirmOk').textContent = T(okText);
   $('btnConfirmOk').className = `${okClass} btn-sm`;
   $('confirmModal').classList.remove('hidden');
   $('btnConfirmCancel').focus();
@@ -874,7 +881,7 @@ function applyLockMode() {
     if (desc) {
       desc.textContent = adminForcedReadOnly
         ? 'Quản trị viên đã đặt tài khoản ở chế độ chỉ bấm chạy'
-        : 'Ẩn nút thêm/sửa/xóa để tránh bấm nhầm';
+        : 'Ẩn nút thêm/sửa/xóa';
     }
   }
 
@@ -933,7 +940,7 @@ function switchSubTab(sub) {
 function setRunBanner(active, text = '', source = null) {
   currentRunSource = active ? source : null;
   $('runBanner').classList.toggle('hidden', !active);
-  if (text) $('runBannerText').textContent = text;
+  if (text) $('runBannerText').textContent = T(text);
 }
 
 // =========================================================================
@@ -963,7 +970,7 @@ function updateGlobalMapUI(state, text) {
   const dot = $('globalMapDot');
   const status = $('globalMapStatus');
   if (dot) dot.className = `dot ${state === 'idle' ? '' : state}`;
-  if (status && text) status.textContent = text;
+  if (status && text) status.textContent = T(text);
 }
 
 async function applyGlobalMapData(remoteMap, { mergeOnly = false } = {}) {
@@ -1151,14 +1158,15 @@ function updateSyncIndicator(state, detail = '') {
     statusMsg = detail || 'Đang lưu cục bộ trên máy này';
   }
 
+  statusMsg = T(statusMsg);
   if (dot) dot.className = dotClass;
   if (botDot) botDot.className = dotClass;
   if ($('dataSyncDot')) $('dataSyncDot').className = dotClass;
   if (info) info.textContent = statusMsg;
   if (popDot) popDot.className = dotClass;
   if (popStatus) popStatus.textContent = statusMsg;
-  if (pill) pill.title = `Cài đặt & Đồng bộ · ${statusMsg}`;
-  if (botBar) botBar.title = `${userName} · ${statusMsg} — Bấm để mở Cài đặt / Đăng xuất`;
+  if (pill) pill.title = T(`Cài đặt & Đồng bộ · ${statusMsg}`);
+  if (botBar) botBar.title = T(`${userName} · ${statusMsg} — Bấm để mở Cài đặt / Đăng xuất`);
 }
 
 function renderAllViews() {
@@ -1348,7 +1356,32 @@ async function loadAllData() {
 }
 
 function applyUiPrefs() {
-  $('chkFloatBar').checked = Boolean(uiPrefs.floatingBar);
+  const floatOn = Boolean(uiPrefs.floatingBar);
+  const fSource = ['pinned', 'selected', 'all'].includes(uiPrefs.floatSource) ? uiPrefs.floatSource : 'pinned';
+  const fOpen = uiPrefs.floatOpenMode === 'click' ? 'click' : 'hover';
+  const fLayout = uiPrefs.floatLayout === 'grid' ? 'grid' : 'list';
+  const fFade = uiPrefs.floatAutoFade !== false;
+  const validFloatCount = (uiPrefs.floatComboIds || []).filter((id) => combos.some((c) => c.id === id)).length;
+
+  $('chkFloatBar').checked = floatOn;
+  $('floatBarSubOpts')?.classList.toggle('hidden', !floatOn);
+  $('floatSourceSwitch')?.querySelectorAll('button').forEach((b) => {
+    b.classList.toggle('active', b.dataset.source === fSource);
+  });
+  $('floatPickRow')?.classList.toggle('hidden', fSource !== 'selected');
+  if ($('floatPickSummary')) {
+    $('floatPickSummary').textContent = validFloatCount
+      ? `Đã chọn ${validFloatCount} kịch bản`
+      : 'Chưa chọn kịch bản nào';
+  }
+  $('floatOpenModeSwitch')?.querySelectorAll('button').forEach((b) => {
+    b.classList.toggle('active', b.dataset.open === fOpen);
+  });
+  $('floatLayoutSwitch')?.querySelectorAll('button').forEach((b) => {
+    b.classList.toggle('active', b.dataset.layout === fLayout);
+  });
+  if ($('chkFloatAutoFade')) $('chkFloatAutoFade').checked = fFade;
+
   $('modeSwitch').querySelectorAll('button').forEach((b) => {
     b.classList.toggle('active', b.dataset.mode === uiPrefs.fillMode);
   });
@@ -1495,20 +1528,20 @@ async function executeInAllFrames(action, payload = {}) {
   try {
     checkRes = await chrome.scripting.executeScript({
       target,
-      func: () => window.__HIS_AUTOFILL__?.version === 33
+      func: () => window.__HIS_AUTOFILL__?.version === 34
     });
   } catch {
     target = { tabId: tab.id, allFrames: false };
     checkRes = await chrome.scripting.executeScript({
       target,
-      func: () => window.__HIS_AUTOFILL__?.version === 33
+      func: () => window.__HIS_AUTOFILL__?.version === 34
     });
   }
 
   if (!checkRes.length || checkRes.some((r) => !r.result)) {
     await chrome.scripting.executeScript({
       target,
-      files: ['content.js']
+      files: ['texts.js', 'content.js']
     });
   }
 
@@ -1668,6 +1701,10 @@ document.addEventListener('keydown', (e) => {
   }
   if (!$('findReplaceModal').classList.contains('hidden')) {
     if (e.key === 'Escape') $('findReplaceModal').classList.add('hidden');
+    return;
+  }
+  if (!$('floatCombosModal').classList.contains('hidden')) {
+    if (e.key === 'Escape') $('floatCombosModal').classList.add('hidden');
     return;
   }
   if (e.key === 'Escape' && !$('accountPopover')?.classList.contains('hidden')) {
@@ -2082,6 +2119,10 @@ chrome.storage.onChanged.addListener((changes, area) => {
   if (changes[STORAGE_KEYS.rxMap]?.newValue) {
     rxMap = changes[STORAGE_KEYS.rxMap].newValue;
     renderHisMappings();
+  }
+  if (changes[STORAGE_KEYS.uiPrefs]?.newValue) {
+    uiPrefs = { ...uiPrefs, ...changes[STORAGE_KEYS.uiPrefs].newValue };
+    applyUiPrefs();
   }
 });
 function cleanIcdDiseaseName(rawText, code = '') {
@@ -3189,6 +3230,18 @@ function renderComboList() {
           setStatus(combo.pinned ? `Đã bỏ ghim "${combo.name}".` : `Đã ghim "${combo.name}".`, 'ok');
         }
       },
+      ...(!inspectingUser
+        ? [
+            {
+              label:
+                uiPrefs.floatSource === 'selected' && (uiPrefs.floatComboIds || []).includes(combo.id)
+                  ? 'Bỏ khỏi Thanh nổi'
+                  : 'Đưa ra Thanh nổi',
+              icon: ICONS.typeCombo,
+              onClick: () => toggleComboInFloatList(combo)
+            }
+          ]
+        : []),
       { label: 'Chỉnh sửa', icon: ICONS.edit, onClick: () => openComboEditor(combo) },
       { label: 'Cập nhật từ HIS', icon: ICONS.refresh, onClick: () => runCaptureCase(combo) },
       ...(currentUser?.role === 'admin' && !inspectingUser
@@ -3237,8 +3290,8 @@ function renderComboList() {
       : clickPreview
       ? `${slotNum ? `Alt+${slotNum} chạy ngay · ` : ''}Bấm để xem trước & tùy chọn chạy${dragHint}`
       : slotNum
-      ? `Bấm để chạy ngay (Alt+${slotNum}) · Chuột phải để xem nhanh & tách bước${dragHint}`
-      : 'Bấm để chạy ngay · Chuột phải để xem nhanh & tách bước';
+      ? `Bấm để chạy (Alt+${slotNum}) · Chuột phải để xem nhanh${dragHint}`
+      : 'Bấm để chạy · Chuột phải để xem nhanh';
     row.innerHTML = `
       <span class="${badgeClass}">${badgeInner}</span>
       <div class="flat-main">
@@ -5617,7 +5670,7 @@ async function runAutoDetectHis() {
 
 function setAuthError(msg = '') {
   const el = $('authError');
-  el.textContent = msg;
+  el.textContent = T(msg);
   el.classList.toggle('hidden', !msg);
 }
 
@@ -5628,7 +5681,7 @@ function renderAccountInfo() {
   const roleText = isAdmin ? 'Quản trị viên' : 'Người dùng';
   const shortRole = isAdmin ? 'Admin' : 'Người dùng';
   const roleClass = `role-badge${isAdmin ? ' admin' : ''}`;
-  const permText = isAdmin || currentUser.canEdit ? 'Được tự tạo mẫu' : 'Chỉ bấm chạy';
+  const permText = isAdmin || currentUser.canEdit ? 'Được tạo mẫu' : 'Chỉ chạy';
   const loginLabel = currentUser.email?.endsWith(`@${window.HisFirebaseSync.VIRTUAL_DOMAIN}`)
     ? `@${currentUser.username}`
     : currentUser.email || `@${currentUser.username}`;
@@ -6211,7 +6264,7 @@ function renderUsersList() {
     const isAdmin = u.role === 'admin';
     const isLocked = u.active === false;
     const userGroup = String(u.group || '').trim();
-    const permLabel = isAdmin ? 'Toàn quyền' : u.canEdit ? 'Tự tạo mẫu' : 'Chỉ bấm chạy';
+    const permLabel = isAdmin ? 'Toàn quyền' : u.canEdit ? 'Tự tạo mẫu' : 'Chỉ chạy';
     const subId = u.email?.endsWith(`@${window.HisFirebaseSync.VIRTUAL_DOMAIN}`)
       ? `@${u.username}`
       : u.email || `@${u.username}`;
@@ -7849,6 +7902,165 @@ $('frScopeSwitch')?.addEventListener('click', (e) => {
 $('frExact')?.addEventListener('change', renderFindReplacePreview);
 $('btnFrApply')?.addEventListener('click', handleFindReplaceApply);
 
+// --- 3. THANH NỔI LINH HOẠT (CHỌN KHÔNG GIỚI HẠN & NÉP MÉP) ---
+function updateFloatPickCount() {
+  const rows = Array.from($('fcList')?.querySelectorAll('.fc-row') || []);
+  const checked = rows.filter((r) => r.querySelector('input[type="checkbox"]')?.checked).length;
+  if ($('fcCountText')) $('fcCountText').textContent = `${checked} đã chọn`;
+  if ($('fcSelectAll')) $('fcSelectAll').checked = rows.length > 0 && checked === rows.length;
+}
+
+function openFloatCombosModal() {
+  closeAllPopovers();
+  const box = $('fcList');
+  if (!box) return;
+  if ($('fcSearchInput')) $('fcSearchInput').value = '';
+
+  const savedIds = Array.isArray(uiPrefs.floatComboIds) ? uiPrefs.floatComboIds : [];
+  const seedSet = new Set(
+    savedIds.length ? savedIds : combos.filter((c) => c.pinned).map((c) => c.id)
+  );
+  const byId = new Map(combos.map((c) => [c.id, c]));
+  const orderedSelected = savedIds.map((id) => byId.get(id)).filter(Boolean);
+  const selectedIdSet = new Set(orderedSelected.map((c) => c.id));
+  const rest = getSortedCombos().filter((c) => !selectedIdSet.has(c.id));
+  const allOrdered = [...orderedSelected, ...rest];
+
+  box.innerHTML = '';
+  if (!allOrdered.length) {
+    box.innerHTML = '<div class="empty-state" style="padding:14px;">Chưa có kịch bản nào.</div>';
+    updateFloatPickCount();
+    $('floatCombosModal').classList.remove('hidden');
+    return;
+  }
+
+  allOrdered.forEach((c) => {
+    const icd = icdTemplates.find((x) => x.id === c.icdId)?.benhChinh || '';
+    const row = document.createElement('label');
+    row.className = 'fc-row';
+    row.dataset.id = c.id;
+    row.dataset.search = `${c.name} ${icd}`;
+    row.innerHTML = `
+      ${ICONS.drag}
+      <input type="checkbox" value="${escapeAttr(c.id)}" ${seedSet.has(c.id) ? 'checked' : ''} />
+      <span class="check-item-text" title="${escapeAttr(c.name)}">${escapeHtml(c.name)}</span>
+      ${icd ? `<span class="icd-code">${escapeHtml(icd)}</span>` : ''}
+    `;
+    row.querySelector('input').addEventListener('change', updateFloatPickCount);
+    box.appendChild(row);
+  });
+
+  updateFloatPickCount();
+  $('floatCombosModal').classList.remove('hidden');
+  $('fcSearchInput')?.focus();
+}
+
+async function handleFloatCombosSave() {
+  const selectedIds = Array.from($('fcList')?.querySelectorAll('.fc-row') || [])
+    .filter((r) => r.querySelector('input[type="checkbox"]')?.checked)
+    .map((r) => r.dataset.id)
+    .filter(Boolean);
+
+  uiPrefs.floatComboIds = selectedIds;
+  uiPrefs.floatSource = 'selected';
+  uiPrefs.floatingBar = true;
+  await saveUiPrefs();
+  $('floatCombosModal').classList.add('hidden');
+  setStatus(`Đã lưu ${selectedIds.length} kịch bản cho Thanh nổi.`, 'ok');
+}
+
+async function toggleComboInFloatList(combo) {
+  const curIds = Array.isArray(uiPrefs.floatComboIds) ? [...uiPrefs.floatComboIds] : [];
+  if (uiPrefs.floatSource !== 'selected') {
+    const base = curIds.length ? curIds : combos.filter((c) => c.pinned).map((c) => c.id);
+    const set = new Set(base);
+    set.add(combo.id);
+    uiPrefs.floatComboIds = Array.from(set);
+    uiPrefs.floatSource = 'selected';
+    uiPrefs.floatingBar = true;
+    await saveUiPrefs();
+    setStatus(`Đã đưa "${combo.name}" ra Thanh nổi (${uiPrefs.floatComboIds.length} mẫu).`, 'ok');
+    return;
+  }
+
+  const idx = curIds.indexOf(combo.id);
+  if (idx >= 0) {
+    curIds.splice(idx, 1);
+    uiPrefs.floatComboIds = curIds;
+    await saveUiPrefs();
+    setStatus(`Đã bỏ "${combo.name}" khỏi Thanh nổi.`, 'idle');
+  } else {
+    curIds.push(combo.id);
+    uiPrefs.floatComboIds = curIds;
+    uiPrefs.floatingBar = true;
+    await saveUiPrefs();
+    setStatus(`Đã đưa "${combo.name}" ra Thanh nổi (${curIds.length} mẫu).`, 'ok');
+  }
+}
+
+$('floatSourceSwitch')?.addEventListener('click', async (e) => {
+  const btn = e.target.closest('button[data-source]');
+  if (!btn) return;
+  const nextSource = btn.dataset.source;
+  uiPrefs.floatSource = nextSource;
+  if (nextSource === 'selected' && !(uiPrefs.floatComboIds || []).length) {
+    uiPrefs.floatComboIds = combos.filter((c) => c.pinned).map((c) => c.id);
+  }
+  await saveUiPrefs();
+  if (nextSource === 'selected') openFloatCombosModal();
+});
+
+$('btnPickFloatCombos')?.addEventListener('click', openFloatCombosModal);
+
+$('floatOpenModeSwitch')?.addEventListener('click', async (e) => {
+  const btn = e.target.closest('button[data-open]');
+  if (!btn) return;
+  uiPrefs.floatOpenMode = btn.dataset.open;
+  await saveUiPrefs();
+  setStatus(
+    uiPrefs.floatOpenMode === 'click'
+      ? 'Thanh nổi: bấm vào nút tròn mới mở danh sách.'
+      : 'Thanh nổi: di chuột vào nút tròn để mở nhanh.',
+    'ok'
+  );
+});
+
+$('floatLayoutSwitch')?.addEventListener('click', async (e) => {
+  const btn = e.target.closest('button[data-layout]');
+  if (!btn) return;
+  uiPrefs.floatLayout = btn.dataset.layout;
+  await saveUiPrefs();
+});
+
+$('chkFloatAutoFade')?.addEventListener('change', async () => {
+  uiPrefs.floatAutoFade = $('chkFloatAutoFade').checked;
+  await saveUiPrefs();
+});
+
+$('fcSearchInput')?.addEventListener('input', () => {
+  const q = $('fcSearchInput').value.trim();
+  $('fcList')?.querySelectorAll('.fc-row').forEach((r) => {
+    r.classList.toggle('hidden', Boolean(q) && !matchesViQuery(r.dataset.search || '', q));
+  });
+});
+
+$('fcSelectAll')?.addEventListener('change', (e) => {
+  const checked = e.target.checked;
+  $('fcList')?.querySelectorAll('.fc-row:not(.hidden) input[type="checkbox"]').forEach((cb) => {
+    cb.checked = checked;
+  });
+  updateFloatPickCount();
+});
+
+$('btnFcClose')?.addEventListener('click', () => $('floatCombosModal').classList.add('hidden'));
+$('btnFcCancel')?.addEventListener('click', () => $('floatCombosModal').classList.add('hidden'));
+$('btnFcSave')?.addEventListener('click', handleFloatCombosSave);
+$('floatCombosModal')?.addEventListener('click', (e) => {
+  if (e.target === $('floatCombosModal')) $('floatCombosModal').classList.add('hidden');
+});
+
+enableDragSort($('fcList'), '.fc-row');
+
 applyDisplayPrefs();
 initClearableSearchInputs();
 initPasswordInputs();
@@ -7858,3 +8070,4 @@ enableDragSort($('svcItemsContainer'), '.drug-item');
 enablePinnedComboDragSort($('comboList'));
 bootstrapAuth();
 renderAppVersion();
+window.HisTexts?.observeDom(document.body);
